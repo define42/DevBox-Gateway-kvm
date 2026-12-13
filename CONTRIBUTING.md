@@ -2,7 +2,7 @@
 
 ## Start here
 
-Use x86-64 Linux, Go 1.26.0 or newer, Git, and Make. All builds use the bundled
+Use x86-64 Linux, Go 1.27.5 or newer, Git, and Make. All builds use the bundled
 pure Go H.264 encoder. Build the application and run focused tests without
 booting a guest:
 

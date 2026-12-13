@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -233,13 +234,16 @@ func TestTLSSelectsOnlyConfiguredHostAndCompatibleAlgorithms(t *testing.T) {
 		for _, tc := range []struct {
 			name, serverName string
 			protos           []string
-			cipher           uint16
+			cipherSuites     []uint16
 			ok               bool
 		}{
 			{name: "HTTPS", serverName: "gateway.example.com", protos: []string{"http/1.1"}, ok: true},
 			{name: "RDP without SNI", ok: true},
 			{name: "foreign SNI", serverName: "other.example.com"},
-			{name: "RSA only", serverName: "gateway.example.com", cipher: tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
+			{
+				name: "RSA only", serverName: "gateway.example.com",
+				cipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
+			},
 			{name: "unavailable challenge", serverName: "gateway.example.com", protos: []string{ChallengeProtocol}},
 			{name: "challenge without SNI", protos: []string{ChallengeProtocol}},
 			{
@@ -267,10 +271,8 @@ func TestTLSSelectsOnlyConfiguredHostAndCompatibleAlgorithms(t *testing.T) {
 					MaxVersion:         tls.VersionTLS12,
 					ServerName:         tc.serverName,
 					NextProtos:         tc.protos,
+					CipherSuites:       tc.cipherSuites,
 					InsecureSkipVerify: true,
-				}
-				if tc.cipher != 0 {
-					clientConfig.CipherSuites = []uint16{tc.cipher}
 				}
 				state, err := handshake(t, manager.TLSConfig(), clientConfig)
 				if (err == nil) != tc.ok {
@@ -381,9 +383,9 @@ func handshake(t *testing.T, serverConfig, clientConfig *tls.Config) (tls.Connec
 	finished := make(chan error, 1)
 	go func() { defer serverRaw.Close(); finished <- server.HandshakeContext(ctx) }()
 	err := client.HandshakeContext(ctx)
-	<-finished
+	serverErr := <-finished
 
-	return client.ConnectionState(), err
+	return client.ConnectionState(), errors.Join(err, serverErr)
 }
 
 func writeFile(t *testing.T, path string, contents []byte) {

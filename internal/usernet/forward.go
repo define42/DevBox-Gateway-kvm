@@ -4,11 +4,9 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"strconv"
 	"sync"
 	"time"
 
-	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
@@ -19,18 +17,17 @@ import (
 // destination maps the virtual gateway to host loopback. Broadcast/multicast
 // packets belong to the virtual link and must not be sent through host sockets.
 func (n *Network) destination(id stack.TransportEndpointID) (string, bool) {
-	address := id.LocalAddress
-	if address == gatewayAddress {
-		address = tcpip.AddrFrom4([4]byte{127, 0, 0, 1})
+	address := id.Local
+	if address.Addr() == gatewayAddress {
+		address = netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), address.Port())
 	}
-	ip, ok := netip.AddrFromSlice(address.AsSlice())
 	// Check the translated IP before opening either TCP or UDP host sockets.
 	// DNS responses never grant an exemption to this destination check.
-	if !ok || !n.policy.permits(ip) {
+	if !n.policy.permits(address.Addr()) {
 		return "", false
 	}
 
-	return net.JoinHostPort(address.String(), strconv.Itoa(int(id.LocalPort))), true
+	return address.String(), true
 }
 
 func (n *Network) reserve() bool {

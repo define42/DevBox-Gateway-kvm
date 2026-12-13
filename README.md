@@ -93,7 +93,7 @@ covered in the package guide.
 
 ### Local development from source
 
-Source builds require **Go 1.26 or newer**, Git, and Make. The bundled development
+Source builds require **Go 1.27.5 or newer**, Git, and Make. The bundled development
 LDAP setup also needs **Docker with the Compose plugin and OpenSSL**. On
 Debian/Ubuntu, install the local TLS tools with
 `sudo apt install openssl ca-certificates`.

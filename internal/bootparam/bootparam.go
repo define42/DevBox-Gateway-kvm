@@ -112,7 +112,7 @@ func New(r io.ReaderAt) (*BootParam, error) {
 	//
 	// refs: https://www.kernel.org/doc/html/latest/x86/boot.html#id1
 	reader := io.NewSectionReader(r, 0x1f1, 0x1000)
-	if err := binary.Read(reader, binary.LittleEndian, &(b.Hdr)); err != nil {
+	if err := binary.Read(reader, binary.LittleEndian, &b.Hdr); err != nil {
 		return b, err
 	}
 

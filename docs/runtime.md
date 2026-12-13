@@ -8,7 +8,7 @@ For the LDAP dashboard, image catalog, managed desktops, and RDP downloads, see 
 and the product overview.
 
 Commands below run from the repository root. A normal server build needs Go
-1.26.0 or newer and uses the bundled [pure Go H.264 encoder](#h264-encoding):
+1.27.5 or newer and uses the bundled [pure Go H.264 encoder](#h264-encoding):
 
 ```bash
 make devbox-kvm

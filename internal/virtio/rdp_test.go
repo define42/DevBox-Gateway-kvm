@@ -406,8 +406,8 @@ func TestRDPDisplayTLSMinimumVersionAndCertificate(t *testing.T) {
 	oldConn := dialRDPTestDisplay(t, d)
 	negotiateRDPTestDisplay(t, oldConn, 1)
 	oldTLS := rdpTestClientTLS(t, d)
-	oldTLS.MinVersion = tls.VersionTLS10
-	oldTLS.MaxVersion = tls.VersionTLS11
+	oldTLS.MinVersion = tls.VersionTLS10 //nolint:gosec // Exercise rejection of obsolete TLS clients.
+	oldTLS.MaxVersion = tls.VersionTLS11 //nolint:gosec // Restrict the test client to obsolete versions.
 	if err := tls.Client(oldConn, oldTLS).Handshake(); err == nil {
 		t.Fatal("server accepted obsolete TLS")
 	}
