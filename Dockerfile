@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Production binaries use only Go and do not need a C compiler or native SDK.
-FROM golang:1.26-trixie AS build
+FROM golang:1.27.5-trixie AS build
 RUN test "$(dpkg --print-architecture)" = amd64
 
 WORKDIR /src

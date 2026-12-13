@@ -17,7 +17,7 @@
   Host GPU acceleration and native guest 3D processing are not supported.
 - H.264 always uses the bundled Go software encoder with four slices. Display
   pacing is 30 FPS, rising to 60 during left-button dragging when client feedback allows it.
-- Source builds require Go 1.26.0 or newer. Running guests requires Linux KVM
+- Source builds require Go 1.27.5 or newer. Running guests requires Linux KVM
   access, Linux 6.12+ with Landlock ABI 6 and seccomp, and cgroup v2. The packaged
   service additionally requires systemd 254+ and an external LDAP directory.
 - This is experimental software, not a production security boundary.

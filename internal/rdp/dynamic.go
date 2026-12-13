@@ -311,16 +311,15 @@ func (b *fragmentBuffer) static(data []byte) ([]byte, error) {
 }
 
 func readDynamicInteger(data []byte, code byte) (uint32, []byte, error) {
-	if code > 2 || len(data) < 1<<code {
-		return 0, nil, errors.New("rdp: invalid dynamic channel integer")
-	}
-	switch code {
-	case 0:
+	switch {
+	case code == 0 && len(data) >= 1:
 		return uint32(data[0]), data[1:], nil
-	case 1:
+	case code == 1 && len(data) >= 2:
 		return uint32(binary.LittleEndian.Uint16(data)), data[2:], nil
-	default:
+	case code == 2 && len(data) >= 4:
 		return binary.LittleEndian.Uint32(data), data[4:], nil
+	default:
+		return 0, nil, errors.New("rdp: invalid dynamic channel integer")
 	}
 }
 

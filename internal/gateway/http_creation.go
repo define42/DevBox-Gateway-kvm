@@ -38,7 +38,7 @@ func (s *Server) streamCreation(
 		if deadline.Before(writeDeadline) {
 			writeDeadline = deadline
 		}
-		if err := setCreationWriteDeadline(controller, writeDeadline); err != nil {
+		if err := setHTTPWriteDeadline(controller, writeDeadline); err != nil {
 			cancel()
 
 			return
@@ -53,7 +53,7 @@ func (s *Server) streamCreation(
 
 			return
 		}
-		if err := setCreationWriteDeadline(controller, deadline); err != nil {
+		if err := setHTTPWriteDeadline(controller, deadline); err != nil {
 			cancel()
 		}
 	}
@@ -82,7 +82,7 @@ func (s *Server) creationContext(
 ) (context.Context, context.CancelFunc, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.creationTimeout())
 	deadline, _ := ctx.Deadline()
-	if err := setCreationWriteDeadline(http.NewResponseController(w), deadline); err != nil {
+	if err := setHTTPWriteDeadline(http.NewResponseController(w), deadline); err != nil {
 		cancel()
 
 		return nil, nil, err
@@ -97,13 +97,4 @@ func (s *Server) creationTimeout() time.Duration {
 	}
 
 	return 30 * time.Minute
-}
-
-func setCreationWriteDeadline(controller *http.ResponseController, deadline time.Time) error {
-	err := controller.SetWriteDeadline(deadline)
-	if errors.Is(err, http.ErrNotSupported) {
-		return nil
-	}
-
-	return err
 }

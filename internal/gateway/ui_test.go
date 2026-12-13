@@ -14,8 +14,10 @@ func TestDashboardResourcesHaveRestrictedTypesAndPolicy(t *testing.T) {
 		{"/static/dashboard.css", "text/css"},
 		{"/static/devbox-kvm.css", "text/css"},
 		{"/static/dashboard.js", "text/javascript"},
-		{"/static/vendor/bootstrap/5.3.2/bootstrap.min.css", "text/css"},
-		{"/static/vendor/bootstrap-icons/1.11.3/fonts/bootstrap-icons.woff2", "font/woff2"},
+		{"/static/vendor/bootstrap/5.3.9/bootstrap.min.css", "text/css"},
+		{"/static/vendor/bootstrap-icons/1.13.2/bootstrap-icons.min.css", "text/css"},
+		{"/static/vendor/bootstrap-icons/1.13.2/fonts/bootstrap-icons.woff", "font/woff"},
+		{"/static/vendor/bootstrap-icons/1.13.2/fonts/bootstrap-icons.woff2", "font/woff2"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()

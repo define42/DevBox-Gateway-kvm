@@ -95,15 +95,15 @@ func (s *Server) adminVMAction(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	vm, err := backend.GetAny(r.Context(), r.PathValue("id"))
+	ctx, cancel := context.WithTimeout(r.Context(), ordinaryHTTPTimeout)
+	defer cancel()
+	vm, err := backend.GetAny(ctx, r.PathValue("id"))
 	if err == nil {
 		switch action {
-		case "start":
-			err = s.config.Backend.Start(r.Context(), vm.Owner, vm.ID)
-		case "stop":
-			err = s.config.Backend.Stop(r.Context(), vm.Owner, vm.ID)
+		case "start", "stop":
+			err = s.changePower(w, r, vm)
 		case "delete":
-			err = s.config.Backend.Delete(r.Context(), vm.Owner, vm.ID)
+			err = s.config.Backend.Delete(ctx, vm.Owner, vm.ID)
 		}
 	}
 	if err != nil {

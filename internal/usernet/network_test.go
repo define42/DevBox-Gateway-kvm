@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"syscall"
 	"testing"
@@ -140,7 +141,7 @@ func guestStack(tb testing.TB, n *Network) *stack.Stack {
 	}
 	address := tcpip.ProtocolAddress{
 		Protocol:          ipv4.ProtocolNumber,
-		AddressWithPrefix: tcpip.AddressWithPrefix{Address: tcpip.AddrFrom4([4]byte{10, 0, 2, 15}), PrefixLen: 24},
+		AddressWithPrefix: netip.MustParsePrefix("10.0.2.15/24"),
 	}
 	if err := guest.AddProtocolAddress(1, address, stack.AddressProperties{}); err != nil {
 		tb.Fatal(err)
@@ -419,7 +420,7 @@ func TestCloseDuringTCPHandshake(t *testing.T) {
 	}()
 	guestMAC := net.HardwareAddr{2, 0, 0, 0, 0, 15}
 	gateway, _ := net.ParseMAC(gatewayMAC)
-	guestAddress := tcpip.AddrFrom4([4]byte{10, 0, 2, 15})
+	guestAddress := netip.AddrFrom4([4]byte{10, 0, 2, 15})
 	if err := n.stack.AddStaticNeighbor(1, ipv4.ProtocolNumber, guestAddress, tcpip.LinkAddress(guestMAC)); err != nil {
 		t.Fatal(err)
 	}

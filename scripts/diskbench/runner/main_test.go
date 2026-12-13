@@ -74,8 +74,8 @@ func TestSerialOutputWriteFailure(t *testing.T) {
 		t.Fatalf("write to closed log = %d, %v", n, err)
 	}
 	select {
-	case <-output.done:
-		t.Fatal("failed write must not report guest completion")
+	case err := <-output.done:
+		t.Fatalf("failed write reported guest completion: %v", err)
 	default:
 	}
 }

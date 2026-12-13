@@ -245,8 +245,10 @@ password checks share the gateway's limit of 10 attempts per source IP per minut
 login followed by an RDP connection uses two attempts; allow for this when several
 users share an office NAT.
 
-Browser sessions last eight hours. Logging out revokes that session's unused
-grants and active RDP connections; session expiry also ends its RDP connections.
+Browser sessions last eight hours by default. Logout and session expiry revoke
+unused grants and close active RDP connections. The gateway also closes an RDP
+connection after five minutes without traffic in either direction. A stream of
+desktop updates keeps the connection active even when the user sends no input.
 The gateway checks ownership again when connecting and pins the private VM
 server's certificate. Even administrators can download RDP files only for their
 own VMs.
@@ -698,10 +700,18 @@ Desktop creation preserves sparse image holes when reflinks are unavailable.
 (default `2`); additional requests wait without blocking inventory or existing
 RDP connections. `VM_CREATE_TIMEOUT` bounds creation including queue wait
 (default `30m`). Progress writes have a separate 30-second network deadline.
+The gateway saves the stopped VM's metadata before publishing its directory.
+If the browser disconnects during finalization, refresh the dashboard before
+retrying. A desktop that has already been published stays in the inventory.
 
+**Start** waits up to `VM_START_TIMEOUT` for the private RDP console to respond.
 **Stop** requests the guest's ACPI power button and waits up to `VM_STOP_TIMEOUT`
-(30 seconds by default). If the guest needs confirmation or does not shut down, it remains running; use its
-graphical power menu and refresh status. **Delete** requires a stopped VM and
+for shutdown. Both waits default to 30 seconds. The owner and administrator
+dashboards honor longer configured waits, including those over two minutes.
+If the guest needs confirmation or does not shut down in time, use its
+graphical power menu and refresh status.
+
+**Delete** requires a stopped VM and
 permanently removes its disk, firmware variables, seed, and metadata.
 Deletion first moves the VM into a private `.deleting-<id>` directory and syncs
 the parent directory before removing files. Once moved, the desktop leaves the
@@ -718,13 +728,17 @@ RDP grants are held in memory and do not survive a gateway restart.
 
 ## Cloud-init provisioning
 
-Gateway desktop creation automatically builds a per-VM NoCloud seed. Its
-cloud-config creates the account with password-protected sudo, locks root,
+Gateway desktop creation automatically builds a per-VM NoCloud seed. On first
+boot, cloud-init sets the desktop password even if the image already contains
+the requested Linux account. Use an image that supports `users[].hashed_passwd`
+and keep directory usernames distinct from service accounts in the image.
+Later LDAP password changes do not update a provisioned VM.
+
+The seed configures password-protected sudo, locks root,
 disables SSH password login, stops and masks guest XRDP and the serial getty,
 selects graphical boot, configures the keyboard, and enables IPv4 DHCP. The image
 must already include systemd, cloud-init, a desktop, a display manager, and
-virtio drivers; provisioning
-does not install them.
+virtio drivers.
 
 For headless developer disk boot, generate a seed explicitly. Start with an
 existing supported UEFI disk and create a separate writable variables copy.

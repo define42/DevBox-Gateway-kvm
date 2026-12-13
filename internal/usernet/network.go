@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"syscall"
 
@@ -38,7 +39,7 @@ const (
 
 var errStack = errors.New("configure userspace network") //nolint:gochecknoglobals
 
-var gatewayAddress = tcpip.AddrFrom4([4]byte{10, 0, 2, 2}) //nolint:gochecknoglobals
+var gatewayAddress = netip.AddrFrom4([4]byte{10, 0, 2, 2}) //nolint:gochecknoglobals
 
 // Network is a nonblocking, packet-oriented Ethernet device. Each Read or Write
 // transfers one complete frame. Ready signals that Read may have work available.
@@ -94,7 +95,7 @@ func newNetworkConfigured(dnsServers []string, policy *destinationPolicy) (_ *Ne
 		return nil, fmt.Errorf("%w: %s", errStack, err.String())
 	}
 	if err := n.stack.AddProtocolAddress(1, tcpip.ProtocolAddress{
-		Protocol: ipv4.ProtocolNumber, AddressWithPrefix: tcpip.AddressWithPrefix{Address: gatewayAddress, PrefixLen: 24},
+		Protocol: ipv4.ProtocolNumber, AddressWithPrefix: netip.PrefixFrom(gatewayAddress, 24),
 	}, stack.AddressProperties{}); err != nil {
 		return nil, fmt.Errorf("%w: %s", errStack, err.String())
 	}
@@ -207,7 +208,7 @@ func (n *Network) Read(dst []byte) (int, error) {
 		valid := true
 		if len(frame) >= header.EthernetMinimumSize+header.ARPSize && header.Ethernet(frame).Type() == arp.ProtocolNumber {
 			a := header.ARP(frame[header.EthernetMinimumSize:])
-			valid = a.Op() != header.ARPReply || tcpip.AddrFrom4Slice(a.ProtocolAddressSender()) == gatewayAddress
+			valid = a.Op() != header.ARPReply || netip.AddrFrom4([4]byte(a.ProtocolAddressSender())) == gatewayAddress
 		}
 		size := len(frame)
 		if valid && len(dst) >= size {

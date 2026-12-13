@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"sync"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -69,8 +71,9 @@ type qcow2RefcountBlock struct {
 }
 
 type qcow2Image struct {
-	file    *os.File
-	version uint32
+	file         *os.File
+	writerLocked bool
+	version      uint32
 
 	// Defaults to file; isolates metadata writes for deterministic fault tests.
 	metadataWriter io.WriterAt
@@ -104,19 +107,22 @@ type qcow2Image struct {
 	closed bool
 }
 
-func openQCOW2(file *os.File) (Image, error) {
-	q := &qcow2Image{
+func newQCOW2Image(file *os.File) *qcow2Image {
+	return &qcow2Image{
 		file:    file,
 		l2Cache: make(map[uint64][]uint64),
 	}
+}
 
-	if err := q.open(); err != nil {
-		_ = file.Close()
-
-		return nil, err
+// Writers cache allocation tables independently. Lock the inode before reading
+// or initializing any metadata and retain the lock until Close.
+func (q *qcow2Image) lockWriter() error {
+	if err := unix.Flock(int(q.file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return fmt.Errorf("qcow2: cannot exclusively lock %q for writing: %w", q.file.Name(), err)
 	}
+	q.writerLocked = true
 
-	return q, nil
+	return nil
 }
 
 func (q *qcow2Image) open() error {
@@ -560,6 +566,13 @@ func (q *qcow2Image) Close() error {
 		return os.ErrClosed
 	}
 	q.closed = true
+	if q.writerLocked {
+		// A concurrent fork may keep a duplicate descriptor until exec.
+		// Explicitly unlock so an immediate reopen (guest reset) succeeds.
+		unlockErr := unix.Flock(int(q.file.Fd()), unix.LOCK_UN)
+
+		return errors.Join(unlockErr, q.file.Close())
+	}
 
 	return q.file.Close()
 }

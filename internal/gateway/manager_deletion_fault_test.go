@@ -29,7 +29,7 @@ func TestManagerDeletionFilesystemFailures(t *testing.T) {
 			staging := filepath.Join(root, ".deleting-"+victim.ID)
 			var syncs, removals int
 			intentDurable := false
-			files := deletionFaultFilesystem{
+			files := vmFaultFilesystem{
 				syncDirectory: func(path string) error {
 					if path != root {
 						t.Fatalf("synced %q instead of VM parent %q", path, root)
@@ -61,7 +61,7 @@ func TestManagerDeletionFilesystemFailures(t *testing.T) {
 					return os.RemoveAll(path)
 				},
 			}
-			m.deletionFS = files
+			m.vmFS = files
 			if err := m.Delete(t.Context(), victim.Owner, victim.ID); !errors.Is(err, syscall.EIO) {
 				t.Fatalf("Delete = %v, want filesystem failure", err)
 			}
@@ -126,7 +126,7 @@ func TestManagerDeletionRecoverySyncFailurePreservesFiles(t *testing.T) {
 	// Exercise the same loader used by NewManager, with a failed startup fsync.
 	loader := &Manager{
 		config: m.config, vms: make(map[string]*managedVM), images: m.images,
-		deletionFS: deletionFaultFilesystem{
+		vmFS: vmFaultFilesystem{
 			syncDirectory: func(string) error { return syscall.EIO },
 			removeAll: func(string) error {
 				t.Fatal("startup removed files without persisting deletion intent")
@@ -148,15 +148,15 @@ func TestManagerDeletionRecoverySyncFailurePreservesFiles(t *testing.T) {
 	}
 }
 
-type deletionFaultFilesystem struct {
+type vmFaultFilesystem struct {
 	syncDirectory func(string) error
 	removeAll     func(string) error
 }
 
-func (f deletionFaultFilesystem) SyncDirectory(path string) error {
+func (f vmFaultFilesystem) SyncDirectory(path string) error {
 	return f.syncDirectory(path)
 }
 
-func (f deletionFaultFilesystem) RemoveAll(path string) error {
+func (f vmFaultFilesystem) RemoveAll(path string) error {
 	return f.removeAll(path)
 }

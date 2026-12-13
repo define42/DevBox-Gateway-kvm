@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -83,6 +84,53 @@ func TestRDPProxyForwardsBytesReturnedWithEOF(t *testing.T) {
 			// those final bytes, and existing sliding deadlines must survive.
 			assertRDPProxyTestDeadline(t, source.readDeadline, started, finished, 5*time.Minute)
 			assertRDPProxyTestDeadline(t, destination.writeDeadline, started, finished, 30*time.Second)
+		})
+	}
+}
+
+func TestRDPProxySessionIdleTimeout(t *testing.T) {
+	t.Parallel()
+	for _, direction := range []string{"client-to-worker", "worker-to-client"} {
+		t.Run(direction, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				front, client := rdpCredentialTLSPair(t)
+				worker, backend := rdpCredentialTLSPair(t)
+				result := make(chan error, 1)
+				go func() { result <- proxyRDP(front, backend) }()
+				src, dst := client, worker
+				if direction == "worker-to-client" {
+					src, dst = worker, client
+				}
+				synctest.Wait()
+				// Leave one read blocked across multiple idle intervals.
+				for i := range 3 {
+					time.Sleep(4 * time.Minute)
+					if _, err := src.Write([]byte{byte(i)}); err != nil {
+						t.Fatalf("one-way transfer %d: %v", i, err)
+					}
+					var got [1]byte
+					if _, err := io.ReadFull(dst, got[:]); err != nil || got[0] != byte(i) {
+						t.Fatalf("one-way transfer %d received %v: %v", i, got, err)
+					}
+				}
+				// The idle budget runs from the last received bytes.
+				time.Sleep(5*time.Minute - time.Second)
+				synctest.Wait()
+				if len(result) != 0 {
+					t.Fatal("session closed before its idle deadline")
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if len(result) != 1 {
+					t.Fatal("idle session did not close at its deadline")
+				}
+				err := waitRDPProxyTest(t, result)
+				operation, category := rdpProxyDiagnostic(err)
+				if (operation != "front_read" && operation != "backend_read") || category != "timeout" {
+					t.Fatalf("idle proxy result = %q, %q", operation, category)
+				}
+			})
 		})
 	}
 }

@@ -39,7 +39,7 @@ func TestIsolatedDestinationPolicy(t *testing.T) {
 		t.Run(tc.address, func(t *testing.T) {
 			t.Parallel()
 			ip := netip.MustParseAddr(tc.address)
-			id := stack.TransportEndpointID{LocalAddress: tcpip.AddrFromSlice(ip.AsSlice()), LocalPort: 3389}
+			id := stack.TransportEndpointID{Local: netip.AddrPortFrom(ip, 3389)}
 			for _, isolated := range []bool{false, true} {
 				n := &Network{}
 				if isolated {

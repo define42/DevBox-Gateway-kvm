@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
@@ -153,13 +152,13 @@ func TestDestinationPolicyHostAlias(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			id := stack.TransportEndpointID{LocalAddress: gatewayAddress, LocalPort: 3389}
+			id := stack.TransportEndpointID{Local: netip.AddrPortFrom(gatewayAddress, 3389)}
 			n := &Network{policy: testDestinationPolicy(t, "internet", tc.cidrs)}
 			address, allowed := n.destination(id)
 			if allowed != tc.allowed || (allowed && address != "127.0.0.1:3389") {
 				t.Fatalf("alias = %q, %t; want allowed %t", address, allowed, tc.allowed)
 			}
-			id.LocalAddress = tcpip.AddrFrom4([4]byte{127, 0, 0, 1})
+			id.Local = netip.MustParseAddrPort("127.0.0.1:3389")
 			if _, direct := n.destination(id); direct != tc.allowed {
 				t.Fatal("direct loopback differs from gateway alias")
 			}

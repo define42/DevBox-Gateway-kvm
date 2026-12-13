@@ -40,6 +40,22 @@ func ps2ScanCode(keysym uint32) (ps2Scan, bool) {
 		0xffe5: {code: 0x3a},                 // Caps Lock
 		0xff14: {code: 0x46},                 // Scroll Lock
 		0xff7f: {code: 0x45},                 // Num Lock
+		0xff8d: {code: 0x1c, extended: true}, // Keypad Enter
+		0xffaa: {code: 0x37},                 // Keypad Multiply
+		0xffab: {code: 0x4e},                 // Keypad Add
+		0xffad: {code: 0x4a},                 // Keypad Subtract
+		0xffae: {code: 0x53},                 // Keypad Decimal
+		0xffaf: {code: 0x35, extended: true}, // Keypad Divide
+		0xffb0: {code: 0x52},                 // Keypad 0
+		0xffb1: {code: 0x4f},                 // Keypad 1
+		0xffb2: {code: 0x50},                 // Keypad 2
+		0xffb3: {code: 0x51},                 // Keypad 3
+		0xffb4: {code: 0x4b},                 // Keypad 4
+		0xffb5: {code: 0x4c},                 // Keypad 5
+		0xffb6: {code: 0x4d},                 // Keypad 6
+		0xffb7: {code: 0x47},                 // Keypad 7
+		0xffb8: {code: 0x48},                 // Keypad 8
+		0xffb9: {code: 0x49},                 // Keypad 9
 		0xff61: {code: 0x52, extended: true}, // Print
 		0xff13: {code: 0x45},                 // Pause, best-effort
 	}[keysym]

@@ -450,8 +450,7 @@ func TestBlkFlushCloseWaitsForWrite(t *testing.T) {
 	select {
 	case err := <-closeDone:
 		close(release)
-		<-ioDone
-		t.Fatalf("Close returned before active write finished: %v", err)
+		t.Fatalf("Close returned before active write finished: close=%v, IO=%v", err, <-ioDone)
 	case <-time.After(10 * time.Millisecond):
 	}
 	close(release)

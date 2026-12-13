@@ -529,6 +529,13 @@ func TestGraphicsRejectsInvalidFragments(t *testing.T) {
 	if _, _, err := readDynamicInteger([]byte{0, 0, 0, 0}, 3); err == nil {
 		t.Fatal("accepted reserved dynamic integer size")
 	}
+	for code, width := range []int{1, 2, 4} {
+		for size := range width {
+			if _, _, err := readDynamicInteger(make([]byte, size), byte(code)); err == nil {
+				t.Fatalf("accepted %d bytes for a %d-byte dynamic integer", size, width)
+			}
+		}
+	}
 }
 
 func TestGraphicsStaticReassembly(t *testing.T) {

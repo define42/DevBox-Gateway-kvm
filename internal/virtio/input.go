@@ -106,6 +106,7 @@ const (
 	keyDot        = 52
 	keySlash      = 53
 	keyRightShift = 54
+	keyKPMultiply = 55
 	keyLeftAlt    = 56
 	keySpace      = 57
 	keyCapsLock   = 58
@@ -121,8 +122,23 @@ const (
 	keyF10        = 68
 	keyNumLock    = 69
 	keyScrollLock = 70
+	keyKP7        = 71
+	keyKP8        = 72
+	keyKP9        = 73
+	keyKPMinus    = 74
+	keyKP4        = 75
+	keyKP5        = 76
+	keyKP6        = 77
+	keyKPPlus     = 78
+	keyKP1        = 79
+	keyKP2        = 80
+	keyKP3        = 81
+	keyKP0        = 82
+	keyKPDot      = 83
 	keyF11        = 87
 	keyF12        = 88
+	keyKPEnter    = 96
+	keyKPSlash    = 98
 	keyHome       = 102
 	keyUp         = 103
 	keyPageUp     = 104
@@ -359,14 +375,53 @@ func (d *InputDevice) PointerEventInBounds(buttonMask uint8, x, y uint16, width,
 	}
 	d.mu.Lock()
 	events = append(events, buttonEvents(d.buttons, buttonMask)...)
-	events = append(events, wheelEvents(d.buttons, buttonMask)...)
-	d.buttons = buttonMask
+	wheel := wheelEvents(d.buttons, buttonMask)
+	events = append(events, wheel...)
 	if len(events) > 3 {
 		events = append(events, synEvent())
 	}
+	if len(d.pending)+len(events) > inputMaxPendingEvents && !d.compactTabletLocked(len(events)) {
+		// Button transitions had to be discarded. Send all three states
+		// explicitly, including releases, regardless of the previous mask.
+		events = append(events[:3], buttonEvents(^buttonMask, buttonMask)...)
+		events = append(events, wheel...)
+		events = append(events, synEvent())
+	}
+	d.buttons = buttonMask
 	d.enqueueLocked(events...)
 	d.mu.Unlock()
 	d.Notify(inputEventQueue)
+}
+
+// compactTabletLocked removes obsolete motion while keeping the position
+// paired with each button or wheel report. Every tablet update begins with
+// ABS_X, ABS_Y, SYN_REPORT. A prefix before the first ABS_X is already partly
+// delivered and must be completed. The incoming update supplies a new position.
+func (d *InputDevice) compactTabletLocked(need int) bool {
+	startsUpdate := func(ev inputEvent) bool { return ev.typ == evAbs && ev.code == absX }
+	partial := 0
+	for partial < len(d.pending) && !startsUpdate(d.pending[partial]) {
+		partial++
+	}
+	kept := d.pending[:partial]
+	for start := partial; start < len(d.pending); {
+		end := start + 1
+		for end < len(d.pending) && !startsUpdate(d.pending[end]) {
+			end++
+		}
+		if end-start > 3 {
+			kept = append(kept, d.pending[start:end]...)
+		}
+		start = end
+	}
+	if len(kept)+need > inputMaxPendingEvents {
+		d.pending = kept[:partial]
+
+		return false
+	}
+	d.pending = kept
+
+	return true
 }
 
 func inputAbsolutePosition(position uint16, size int) int32 {
@@ -837,6 +892,22 @@ func inputKeyCode(keysym uint32) (uint16, bool) {
 		0xffe5: keyCapsLock,
 		0xff14: keyScrollLock,
 		0xff7f: keyNumLock,
+		0xff8d: keyKPEnter,
+		0xffaa: keyKPMultiply,
+		0xffab: keyKPPlus,
+		0xffad: keyKPMinus,
+		0xffae: keyKPDot,
+		0xffaf: keyKPSlash,
+		0xffb0: keyKP0,
+		0xffb1: keyKP1,
+		0xffb2: keyKP2,
+		0xffb3: keyKP3,
+		0xffb4: keyKP4,
+		0xffb5: keyKP5,
+		0xffb6: keyKP6,
+		0xffb7: keyKP7,
+		0xffb8: keyKP8,
+		0xffb9: keyKP9,
 		'a':    keyA,
 		'b':    keyB,
 		'c':    keyC,
@@ -934,5 +1005,7 @@ func supportedKeyboardKeys() []uint16 {
 		keyF10, keyNumLock, keyScrollLock, keyF11, keyF12, keyHome, keyUp,
 		keyPageUp, keyLeft, keyRight, keyEnd, keyDown, keyPageDown,
 		keyInsert, keyDelete, keyRightCtrl, keyRightAlt, keyLeftMeta, keyRightMeta,
+		keyKP0, keyKP1, keyKP2, keyKP3, keyKP4, keyKP5, keyKP6, keyKP7, keyKP8, keyKP9,
+		keyKPEnter, keyKPMultiply, keyKPPlus, keyKPMinus, keyKPDot, keyKPSlash,
 	}
 }

@@ -6,7 +6,7 @@ Run the commands below from the repository root. New contributors can start with
 
 ## Build and contribute
 
-Development targets x86-64 Linux with Go 1.26.0 or newer, as declared in
+Development targets x86-64 Linux with Go 1.27.5 or newer, as declared in
 [`go.mod`](../go.mod). Every build uses the bundled pure Go H.264 encoder.
 Build from the repository root without a C compiler or native codec SDK:
 

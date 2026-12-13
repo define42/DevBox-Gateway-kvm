@@ -68,7 +68,7 @@ func getType(entry uint64) uint8 {
 // for the case of direct boot to 64-bit (long) mode, since in 64-bit mode the processor does not
 // perform runtime limit checking on code or data segments.
 func getLimit(entry uint64) uint32 {
-	l := uint32(((((entry) & 0x000F000000000000) >> 32) | ((entry) & 0x000000000000FFFF)))
+	l := uint32((((entry & 0x000F000000000000) >> 32) | (entry & 0x000000000000FFFF)))
 	g := getG(entry)
 
 	switch g {

@@ -71,10 +71,10 @@ func TestDesktopSeedPolicy(t *testing.T) {
 			Layout string `yaml:"layout"`
 		} `yaml:"keyboard"`
 		Users []struct {
-			Name       string `yaml:"name"`
-			Passwd     string `yaml:"passwd"`
-			Sudo       string `yaml:"sudo"`
-			LockPasswd bool   `yaml:"lock_passwd"` //nolint:tagliatelle // Required cloud-init field name.
+			Name         string `yaml:"name"`
+			HashedPasswd string `yaml:"hashed_passwd"` //nolint:tagliatelle // Required cloud-init field name.
+			Sudo         string `yaml:"sudo"`
+			LockPasswd   *bool  `yaml:"lock_passwd"` //nolint:tagliatelle // Required cloud-init field name.
 		} `yaml:"users"`
 		RunCmd [][]string `yaml:"runcmd"`
 	}
@@ -85,9 +85,12 @@ func TestDesktopSeedPolicy(t *testing.T) {
 		t.Fatal("seed must identify cloud-config, disable root and disable SSH password authentication")
 	}
 	if user.Keyboard.Layout != "dk" || len(user.Users) != 1 || user.Users[0].Name != "alice" ||
-		user.Users[0].Passwd != seedHelperPasswordHash() || user.Users[0].LockPasswd ||
 		user.Users[0].Sudo != "ALL=(ALL) ALL" {
 		t.Fatal("desktop account or keyboard policy differs from the requested configuration")
+	}
+	account := user.Users[0]
+	if account.HashedPasswd != seedHelperPasswordHash() || account.LockPasswd == nil || *account.LockPasswd {
+		t.Fatal("new and existing desktop users need hashed_passwd and explicit lock_passwd=false")
 	}
 	commands := make(map[string]bool)
 	for _, command := range user.RunCmd {
