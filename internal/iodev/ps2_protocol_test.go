@@ -4,7 +4,43 @@ import (
 	"testing"
 
 	"github.com/define42/DevBox-Gateway-kvm/internal/iodev"
+	"github.com/define42/DevBox-Gateway-kvm/internal/rdp"
 )
+
+func TestPS2RDPKeypadScancodes(t *testing.T) {
+	t.Parallel()
+	var decoder rdp.InputDecoder
+	dev := iodev.NewPS2Controller(nil, nil)
+	// Physical keypad keys must survive the round trip, including the E0
+	// distinction from the main Enter, slash and navigation keys.
+	const extended = 2
+	for _, group := range []struct {
+		flags byte
+		codes []byte
+	}{
+		{0, []byte{
+			0x1c, 0x35, 0x37, 0x45, 0x47, 0x48, 0x49, 0x4a, 0x4b,
+			0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53,
+		}},
+		{extended, []byte{0x1c, 0x35, 0x4f, 0x52, 0x53}},
+	} {
+		for _, code := range group.codes {
+			t.Logf("fast-path keyboard flags %#x, scan code %#x", group.flags, code)
+			events, err := decoder.Decode([]byte{8, group.flags, code, group.flags | 1, code}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range events {
+				dev.KeyEvent(event.Down, event.Key)
+			}
+			want := []byte{code, code | 0x80}
+			if group.flags == extended {
+				want = []byte{0xe0, code, 0xe0, code | 0x80}
+			}
+			assertPS2Reply(t, dev, false, want)
+		}
+	}
+}
 
 func TestPS2ControllerCommandsAndPortEnablement(t *testing.T) {
 	t.Parallel()

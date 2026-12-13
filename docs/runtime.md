@@ -229,6 +229,12 @@ retain it across guest resets. `-disk-size-bytes` can require an exact capacity;
 the gateway always supplies the value saved in private VM metadata at creation.
 Cloud-init seed ISOs use a separate, explicitly raw, read-only attachment.
 
+Each VM holds an exclusive advisory file lock (`flock`) on its writable QCOW2
+disk until the disk closes. A second `devbox-kvm` process trying to boot the
+same disk fails immediately, even through a different path to the same file.
+Use a separate disk copy for each VM. Stop the VM before changing its disk
+with other tools, which may ignore this lock.
+
 The primary disk appears as `/dev/vda`. Attaching a disk does not select a disk
 bootloader: use `-uefi`, or provide a direct kernel and any required initrd.
 

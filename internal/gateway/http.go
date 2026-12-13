@@ -34,23 +34,47 @@ type pageData struct {
 	MaxImageUploadBytes                int64
 }
 
+const ordinaryHTTPTimeout = 2 * time.Minute
+
+// Apply the ordinary deadline only to routes that use it. Creation and VM
+// actions need the original request context to honor longer configured waits.
+func withRequestTimeout(timeout time.Duration, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func setHTTPWriteDeadline(controller *http.ResponseController, deadline time.Time) error {
+	err := controller.SetWriteDeadline(deadline)
+	if errors.Is(err, http.ErrNotSupported) {
+		return nil
+	}
+
+	return err
+}
+
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.dashboard)
-	mux.HandleFunc("GET /perf", s.perf)
-	mux.HandleFunc("GET /admin", s.adminPage)
-	mux.HandleFunc("GET /admin/diagnostics", s.adminDiagnostics)
-	mux.HandleFunc("POST /admin/images", s.uploadImage)
-	mux.HandleFunc("POST /admin/images/{id}/delete", s.deleteImage)
+	handle := func(pattern string, f http.HandlerFunc) {
+		mux.HandleFunc(pattern, withRequestTimeout(ordinaryHTTPTimeout, f))
+	}
+	handle("GET /{$}", s.dashboard)
+	handle("GET /perf", s.perf)
+	handle("GET /admin", s.adminPage)
+	handle("GET /admin/diagnostics", s.adminDiagnostics)
+	mux.HandleFunc("POST /admin/images", withRequestTimeout(s.uploadTimeout(), s.uploadImage))
+	handle("POST /admin/images/{id}/delete", s.deleteImage)
 	mux.HandleFunc("POST /admin/vms/{id}/{action}", s.adminVMAction)
-	mux.HandleFunc("GET /login", s.loginPage)
-	mux.HandleFunc("POST /login", s.login)
-	mux.HandleFunc("POST /logout", s.logout)
+	handle("GET /login", s.loginPage)
+	handle("POST /login", s.login)
+	handle("POST /logout", s.logout)
 	mux.HandleFunc("POST /vms", s.createVM)
 	mux.HandleFunc("POST /vms/{id}/{action}", s.vmAction)
-	mux.HandleFunc("GET /vms/{id}/performance", s.vmPerformance)
-	mux.HandleFunc("GET /static/{asset...}", serveWebAsset)
-	mux.HandleFunc("GET /health/latency", func(w http.ResponseWriter, r *http.Request) {
+	handle("GET /vms/{id}/performance", s.vmPerformance)
+	handle("GET /static/{asset...}", serveWebAsset)
+	handle("GET /health/latency", func(w http.ResponseWriter, r *http.Request) {
 		if _, _, ok := s.requireSession(w, r); ok {
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -67,17 +91,6 @@ func (s *Server) routes() http.Handler {
 		s.requests.Add(1)
 		s.mu.Unlock()
 		defer s.requests.Done()
-		timeout := 2 * time.Minute
-		switch {
-		case imageUploadRequest(r):
-			timeout = s.uploadTimeout()
-		case r.Method == http.MethodPost && r.URL.Path == "/vms":
-			// A child context in createVM cannot extend this parent deadline.
-			timeout = s.creationTimeout()
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), timeout)
-		defer cancel()
-		r = r.WithContext(ctx)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set(
 			"Content-Security-Policy",
@@ -474,7 +487,7 @@ func (s *Server) createVM(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, ErrNotFound) {
 			message = "That base image is no longer available. Choose another image."
 		}
-		data, _ := s.dashboardData(r, sess)
+		data, _ := s.dashboardData(r.WithContext(ctx), sess)
 		data.Message = message
 		s.render(w, status, "dashboard.html", data)
 
@@ -497,12 +510,40 @@ func (s *Server) ownedVM(r *http.Request, owner, id string) (VM, error) {
 	return VM{}, ErrNotFound
 }
 
+// changePower runs only after the dashboard has checked access to the VM.
+// Allow the normal HTTP budget for queueing, cleanup and responding in addition
+// to the manager's readiness or graceful shutdown wait. Alternate backends get
+// an ordinary operation budget. An earlier client deadline always wins.
+func (s *Server) changePower(w http.ResponseWriter, r *http.Request, vm VM) error {
+	start := r.PathValue("action") == "start"
+	wait := ordinaryHTTPTimeout
+	if manager, ok := s.config.Backend.(*Manager); ok {
+		wait = manager.config.StopTimeout
+		if start {
+			wait = manager.config.StartTimeout
+		}
+	}
+	ctx, cancel := context.WithDeadline(r.Context(), time.Now().Add(ordinaryHTTPTimeout).Add(wait))
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if err := setHTTPWriteDeadline(http.NewResponseController(w), deadline); err != nil {
+		return err
+	}
+	if start {
+		return s.config.Backend.Start(ctx, vm.Owner, vm.ID)
+	}
+
+	return s.config.Backend.Stop(ctx, vm.Owner, vm.ID)
+}
+
 func (s *Server) vmAction(w http.ResponseWriter, r *http.Request) {
 	key, sess, ok := s.requireSession(w, r)
 	if !ok {
 		return
 	}
-	vm, err := s.ownedVM(r, sess.owner, r.PathValue("id"))
+	ctx, cancel := context.WithTimeout(r.Context(), ordinaryHTTPTimeout)
+	defer cancel()
+	vm, err := s.ownedVM(r.WithContext(ctx), sess.owner, r.PathValue("id"))
 	if err != nil {
 		status, message := backendError(err)
 		http.Error(w, message, status)
@@ -510,14 +551,12 @@ func (s *Server) vmAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.PathValue("action") {
-	case "start":
-		err = s.config.Backend.Start(r.Context(), sess.owner, vm.ID)
-	case "stop":
-		err = s.config.Backend.Stop(r.Context(), sess.owner, vm.ID)
+	case "start", "stop":
+		err = s.changePower(w, r, vm)
 	case "delete":
-		err = s.config.Backend.Delete(r.Context(), sess.owner, vm.ID)
+		err = s.config.Backend.Delete(ctx, sess.owner, vm.ID)
 	case "rdp":
-		s.downloadRDP(w, r, key, sess, vm)
+		s.downloadRDP(w, r.WithContext(ctx), key, sess, vm)
 
 		return
 	default:

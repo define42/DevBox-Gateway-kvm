@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -73,7 +74,8 @@ func DesktopSeed(username, passwordHash, hostname, instanceID, keyboard string) 
 		"keyboard":     map[string]string{"layout": keyboard},
 		"users": []map[string]any{{
 			"name": username, "shell": "/bin/bash", "lock_passwd": false,
-			"passwd": passwordHash, "sudo": "ALL=(ALL) ALL",
+			// cloud-init ignores "passwd" when the template already contains this user.
+			"hashed_passwd": passwordHash, "sudo": "ALL=(ALL) ALL",
 		}},
 		"runcmd": [][]string{
 			{"usermod", "--lock", "root"},
@@ -234,31 +236,28 @@ func (m *Manager) prepareOpenImageWithProgress(
 	if err := cloneFile(ctx, m.firmwarePath(bundledVarsName), filepath.Join(staging, "vars.fd")); err != nil {
 		return fmt.Errorf("clone VM firmware variables: %w", err)
 	}
+	// The live directory must never need an additional write to finish creation.
+	record.State = "stopped"
 	if err := writePreparedSeed(staging, seed, record); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := reportCreationProgress(ctx, report, CreateProgress{Phase: "finalizing"}); err != nil {
 		return err
 	}
-	if err := unix.Renameat2(
-		unix.AT_FDCWD, staging, unix.AT_FDCWD, m.directory(record.ID), unix.RENAME_NOREPLACE,
-	); err != nil {
+	dir := m.directory(record.ID)
+	if err := unix.Renameat2(unix.AT_FDCWD, staging, unix.AT_FDCWD, dir, unix.RENAME_NOREPLACE); err != nil {
 		return fmt.Errorf("publish VM directory: %w", err)
 	}
-	directory, err := os.Open(root) //nolint:gosec // Private operator-configured state root.
-	if err != nil {
-		_ = os.RemoveAll(m.directory(record.ID)) //nolint:gosec // Validated ID; only this newly published VM.
+	if err := m.vmFiles().SyncDirectory(root); err != nil {
+		syncErr := fmt.Errorf("sync VM state directory: %w", err)
+		// Never unlink files under a live ID. A crash during cleanup must
+		// leave either a complete VM or a recognizable pending deletion.
+		pending, rollbackErr := stageVMDeletion(dir)
+		if rollbackErr != nil {
+			return errors.Join(errVMPublished, syncErr, rollbackErr)
+		}
 
-		return fmt.Errorf("open VM state directory: %w", err)
-	}
-	defer func() { _ = directory.Close() }()
-	if err := directory.Sync(); err != nil {
-		_ = os.RemoveAll(m.directory(record.ID)) //nolint:gosec // Validated ID; only this newly published VM.
-
-		return fmt.Errorf("sync VM state directory: %w", err)
+		return errors.Join(syncErr, m.cleanupDeletedVM(pending))
 	}
 
 	return nil

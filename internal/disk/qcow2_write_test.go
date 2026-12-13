@@ -59,7 +59,10 @@ func TestQCOW2FailedPointerPublicationCanRetry(t *testing.T) {
 					}
 					// Reopen the recovered file before retrying on the original
 					// handle: both disk metadata and cached state must be safe.
-					recovered := openWriteTestQCOW2(t, path)
+					recovered, err := OpenReadOnly(path)
+					if err != nil {
+						t.Fatal(err)
+					}
 					assertReadAt(t, recovered, make([]byte, 12), guestOffset)
 					if err := recovered.Close(); err != nil {
 						t.Fatal(err)

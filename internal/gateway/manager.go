@@ -71,8 +71,8 @@ type Manager struct {
 	imageMu      sync.RWMutex
 	images       map[string]Image
 	imageImports chan struct{}
-	creations    chan struct{}        // Bounds provisioning I/O across all owners.
-	deletionFS   vmDeletionFilesystem // Nil uses the host filesystem; tests inject I/O failures.
+	creations    chan struct{}         // Bounds provisioning I/O across all owners.
+	vmFS         vmDirectoryFilesystem // Nil uses the host filesystem; tests inject I/O failures.
 	//nolint:containedctx // Owns the manager lifetime; never stores a caller context.
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -319,8 +319,8 @@ func (m *Manager) load() error {
 		}
 		if id, creating := strings.CutPrefix(entry.Name(), ".creating-"); creating && validID(id) {
 			// The exclusive manager lock means these are interrupted creations.
-			if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
-				return err
+			if err := m.vmFiles().RemoveAll(filepath.Join(root, entry.Name())); err != nil {
+				log.Printf("gateway VM creation cleanup pending: vm=%q: %v", id, err)
 			}
 
 			continue
@@ -373,6 +373,7 @@ func (m *Manager) load() error {
 }
 
 var (
+	errVMPublished         = errors.New("desktop published but durability could not be confirmed")
 	errProcessKillTimeout  = errors.New("desktop process did not exit after SIGKILL")
 	errManagerCloseTimeout = errors.New("manager cleanup is still pending; state lock retained")
 	vmNamePattern          = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -501,31 +502,23 @@ func (m *Manager) CreateWithProgress(
 	if err := m.reserveVM(v); err != nil {
 		return VM{}, err
 	}
-	if err := m.prepareWithSlot(ctx, v.record, passwordHash, imageFile, report); err != nil {
+	err = m.prepareWithSlot(ctx, v.record, passwordHash, imageFile, report)
+	if err != nil && !errors.Is(err, errVMPublished) {
 		m.mu.Lock()
 		delete(m.vms, v.record.ID)
 		m.mu.Unlock()
 
 		return VM{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		m.mu.Lock()
-		delete(m.vms, v.record.ID)
-		m.mu.Unlock()
-
-		return VM{}, errors.Join(err, os.RemoveAll(m.directory(v.record.ID))) //nolint:gosec // Server-generated VM ID.
-	}
+	// The rename published the complete stopped record. Cancellation after
+	// that point cannot undo it. If both sync and rollback failed, keep the
+	// live desktop visible and its name reserved until the operator acts.
 	v.record.State = "stopped"
-	if err := m.save(v.record); err != nil {
-		m.mu.Lock()
-		delete(m.vms, v.record.ID)
-		m.mu.Unlock()
-		_ = os.RemoveAll(m.directory(v.record.ID)) //nolint:gosec // Server-generated VM ID.
-
-		return VM{}, err
+	if err != nil {
+		v.record.Error = "Could not confirm desktop persistence."
 	}
-	// A freshly created VM remains stopped until Start is called by the UI.
-	return v.record, nil
+
+	return v.record, err
 }
 
 // prepareWithSlot queues provisioning without holding a catalog or readable state lock.

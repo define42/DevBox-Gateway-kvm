@@ -375,6 +375,68 @@ func TestInputTabletButtonsWheelAndBounds(t *testing.T) {
 	}
 }
 
+func TestInputTabletOverflowPreservesRelease(t *testing.T) {
+	t.Parallel()
+
+	v := NewInputTablet(6, nil, nil)
+	v.PointerEvent(1, 0, 0)
+	for range 5 {
+		if _, ok := v.popPending(); !ok {
+			t.Fatal("incomplete initial press")
+		}
+	}
+
+	// The guest has seen a press and stalls before receiving the release.
+	// The queue would exceed its limit by four events, including BTN_LEFT up.
+	v.PointerEvent(0, 20, 30)
+	release := slices.Clone(v.pending)
+	for i := range inputMaxPendingEvents / 3 {
+		v.PointerEvent(0, uint16(i%1024), 40)
+	}
+	if len(v.pending) < len(release)+3 || len(v.pending) > inputMaxPendingEvents ||
+		!slices.Equal(v.pending[:len(release)], release) {
+		t.Fatal("queued movement displaced the release or changed its position")
+	}
+	want := []inputEvent{
+		{typ: evAbs, code: absX, value: inputAbsolutePosition((inputMaxPendingEvents/3-1)%1024, 1024)},
+		{typ: evAbs, code: absY, value: inputAbsolutePosition(40, 768)},
+		synEvent(),
+	}
+	if !slices.Equal(v.pending[len(v.pending)-len(want):], want) {
+		t.Fatal("lost the most recent absolute position")
+	}
+}
+
+func TestInputTabletOverflowDuringButtonChanges(t *testing.T) {
+	t.Parallel()
+
+	v := NewInputTablet(6, nil, nil)
+	v.PointerEvent(7, 10, 20)
+	// The first movement has already started. Its remaining events must
+	// reach the guest even when no complete motion-only reports can be removed.
+	_, _ = v.popPending()
+	partial := slices.Clone(v.pending)
+	for i := range inputMaxPendingEvents {
+		v.PointerEvent(uint8(i%2), 30, 40)
+		if len(v.pending) > inputMaxPendingEvents {
+			t.Fatal("tablet queue exceeded its bound")
+		}
+	}
+	v.PointerEvent(0, 30, 40)
+	if len(v.pending) < len(partial) || !slices.Equal(v.pending[:len(partial)], partial) {
+		t.Fatal("lost the remainder of an in-progress tablet update")
+	}
+	var held [3]bool
+	for _, ev := range v.pending {
+		if ev.typ == evKey {
+			held[ev.code-btnLeft] = ev.value != 0
+		}
+	}
+	if held != [3]bool{} || v.pending[len(v.pending)-1] != synEvent() {
+		t.Fatalf("incomplete final button release, held = %v", held)
+	}
+}
+
 func TestInputConcurrentConfigurationAndQueues(t *testing.T) {
 	t.Parallel()
 

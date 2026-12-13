@@ -14,7 +14,7 @@ const qcow2CreateClusterBits = 16
 // positive guest-visible size. The image uses 64 KiB clusters and 16-bit
 // refcounts, and reserves enough metadata coverage to allocate the entire disk.
 // It creates path exclusively with mode 0600 and removes incomplete output on
-// failure. The caller owns the returned Image and must Sync and Close it.
+// failure. The caller must Sync and Close the Image. Close releases its writer lock.
 func CreateQCOW2(path string, virtualSize int64) (Image, error) {
 	h, err := qcow2CreateHeader(virtualSize)
 	if err != nil {
@@ -24,18 +24,21 @@ func CreateQCOW2(path string, virtualSize int64) (Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("qcow2: create image: %w", err)
 	}
+	image := newQCOW2Image(file)
 	complete := false
 	defer func() {
 		if !complete {
-			_ = file.Close()
+			_ = image.Close()
 			_ = os.Remove(path)
 		}
 	}()
+	if err := image.lockWriter(); err != nil {
+		return nil, err
+	}
 	if err := initializeQCOW2(file, h); err != nil {
 		return nil, fmt.Errorf("qcow2: initialize image: %w", err)
 	}
-	image, err := openQCOW2(file)
-	if err != nil {
+	if err := image.open(); err != nil {
 		return nil, fmt.Errorf("qcow2: validate new image: %w", err)
 	}
 	complete = true

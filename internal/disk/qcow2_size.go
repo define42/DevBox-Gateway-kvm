@@ -73,10 +73,7 @@ func ValidateQCOW2(file *os.File, expected int64) error {
 	if err := ValidateQCOW2Size(file, expected); err != nil {
 		return err
 	}
-	image := &qcow2Image{
-		file:    file,
-		l2Cache: make(map[uint64][]uint64),
-	}
+	image := newQCOW2Image(file)
 	if err := image.open(); err != nil {
 		return fmt.Errorf("disk: validate qcow2 layout: %w", err)
 	}
@@ -87,32 +84,12 @@ func ValidateQCOW2(file *os.File, expected int64) error {
 	return nil
 }
 
-// OpenQCOW2WithSize opens writable QCOW2 storage with a pinned capacity. The
-// opened descriptor is validated and then retained by the returned Image.
+// OpenQCOW2WithSize opens writable QCOW2 storage with a pinned capacity.
+// Like Open it holds an exclusive advisory lock until Close.
 func OpenQCOW2WithSize(path string, expected int64) (Image, error) {
 	if expected <= 0 {
 		return nil, ErrInvalidSize
 	}
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return nil, err
-	}
-	if err := ValidateQCOW2Size(file, expected); err != nil {
-		_ = file.Close()
 
-		return nil, err
-	}
-	image, err := openQCOW2(file)
-	if err != nil {
-		return nil, err
-	}
-	// The decoder rereads metadata. Its actual capacity must still match if the
-	// file was modified after the initial descriptor validation.
-	if image.Size() != expected {
-		_ = image.Close()
-
-		return nil, fmt.Errorf("%w: qcow2 capacity changed while opening", ErrSpecMismatch)
-	}
-
-	return image, nil
+	return open(path, os.O_RDWR, expected)
 }

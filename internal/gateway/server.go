@@ -167,7 +167,7 @@ func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 		ConnContext:       connectionContext,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      2 * time.Minute,
+		WriteTimeout:      ordinaryHTTPTimeout,
 		IdleTimeout:       time.Minute,
 		MaxHeaderBytes:    16 << 10,
 		BaseContext: func(
@@ -341,6 +341,9 @@ func backendError(err error) (int, string) {
 	case errors.Is(err, ErrCgroupUnavailable):
 		return http.StatusServiceUnavailable, "The host cannot enforce this desktop's memory and process limits. " +
 			"Ask your administrator to configure the delegated VM cgroup."
+	case errors.Is(err, errVMPublished):
+		return http.StatusInternalServerError, "The desktop was created, but its storage could not be confirmed. " +
+			"Check the desktop list before retrying and contact your administrator."
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return http.StatusInsufficientStorage, "Host storage is full or its quota has been reached. " +
 			"Contact your administrator; the operation could not be completed."

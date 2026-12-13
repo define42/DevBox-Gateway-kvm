@@ -4,15 +4,115 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type qcow2DataReaderFunc func([]byte, int64) (int, error)
 
 func (read qcow2DataReaderFunc) ReadAt(data []byte, offset int64) (int, error) {
 	return read(data, offset)
+}
+
+func TestQCOW2ExclusiveWriter(t *testing.T) {
+	t.Parallel()
+	const size = 1 << 20
+	pinned := func(path string) (Image, error) { return OpenQCOW2WithSize(path, size) }
+	for _, tc := range []struct {
+		name string
+		open func(string) (Image, error)
+	}{
+		{name: "create", open: func(path string) (Image, error) { return CreateQCOW2(path, size) }},
+		{name: "open", open: Open},
+		{name: "pinned", open: pinned},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "disk.qcow2")
+			if tc.name != "create" {
+				img, err := CreateQCOW2(path, size)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := img.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writer, err := tc.open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = writer.Close() })
+			alias := path + ".link"
+			if err := os.Link(path, alias); err != nil {
+				t.Fatal(err)
+			}
+			want := []byte("first writer")
+			mustWriteAt(t, writer, want, 0)
+			if err := writer.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			// A read-only inspection must not drop the writer's inode lock.
+			reader, err := OpenReadOnly(alias)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertReadAt(t, reader, want, 0)
+			if err := reader.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, open := range []func(string) (Image, error){Open, pinned} {
+				second, err := open(alias)
+				if second != nil {
+					_ = second.Close()
+					t.Fatal("opened a second writer on the same inode")
+				}
+				if !errors.Is(err, unix.EWOULDBLOCK) {
+					t.Fatalf("second writer error = %v, want lock conflict", err)
+				}
+			}
+			// A forked child can still hold a duplicate when the VM resets.
+			dup, err := unix.FcntlInt(writer.(*qcow2Image).file.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unix.Close(dup)
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			next, err := pinned(alias)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer next.Close()
+			assertReadAt(t, next, want, 0)
+		})
+	}
+}
+
+func TestQCOW2WriterLocksBeforeValidation(t *testing.T) {
+	t.Parallel()
+	path := createEmptyCacheTestQCOW2(t)
+	file := openSizeTestFile(t, path)
+	if err := unix.Flock(int(file.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	const wrongSize = 1
+	if _, err := OpenQCOW2WithSize(path, wrongSize); !errors.Is(err, unix.EWOULDBLOCK) {
+		t.Fatalf("expected a lock conflict before capacity validation, got %v", err)
+	}
+	if err := unix.Flock(int(file.Fd()), unix.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenQCOW2WithSize(path, wrongSize); !errors.Is(err, ErrSpecMismatch) {
+		t.Fatalf("expected a capacity mismatch, got %v", err)
+	}
+	// A rejected capacity must release the lock along with the descriptor.
+	openWriteTestQCOW2(t, path)
 }
 
 func TestQCOW2ConcurrentWarmReads(t *testing.T) {
