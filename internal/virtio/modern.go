@@ -466,6 +466,14 @@ func (t *ModernTransport) deviceFeature(sel uint32) uint32 {
 	}
 }
 
+// A driver may clear unsupported words during negotiation. Ignore them so
+// they cannot overwrite features already selected in words 0 and 1.
+func (t *ModernTransport) writeDriverFeature(value uint32) {
+	if t.driverFeatureSel < uint32(len(t.driverFeature)) {
+		t.driverFeature[t.driverFeatureSel] = value
+	}
+}
+
 func (t *ModernTransport) curQueue() *queueState {
 	if int(t.queueSel) >= len(t.queues) {
 		return nil
@@ -484,7 +492,9 @@ func (t *ModernTransport) commonImage() [commonCfgLen]byte {
 	le.PutUint32(b[0:], t.deviceFeatureSel)
 	le.PutUint32(b[4:], t.deviceFeature(t.deviceFeatureSel))
 	le.PutUint32(b[8:], t.driverFeatureSel)
-	le.PutUint32(b[12:], t.driverFeature[t.driverFeatureSel&0x1])
+	if t.driverFeatureSel < uint32(len(t.driverFeature)) {
+		le.PutUint32(b[12:], t.driverFeature[t.driverFeatureSel])
+	}
 	le.PutUint16(b[16:], t.msixConfig)
 	le.PutUint16(b[18:], uint16(len(t.queues)))
 	b[20] = t.deviceStatus
@@ -570,7 +580,7 @@ func (t *ModernTransport) mmioCommonCfg(off uint64, data []byte, isWrite bool) {
 	case 8:
 		t.driverFeatureSel = le.Uint32(data)
 	case 12:
-		t.driverFeature[t.driverFeatureSel&0x1] = le.Uint32(data)
+		t.writeDriverFeature(le.Uint32(data))
 	case 16:
 		t.msixConfig = t.mapVector(le.Uint16(data))
 	case 20:

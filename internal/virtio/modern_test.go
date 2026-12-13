@@ -161,6 +161,37 @@ func TestModernFeatureNegotiation(t *testing.T) {
 	}
 }
 
+func TestModernUnsupportedDriverFeatureSelectors(t *testing.T) {
+	t.Parallel()
+
+	dev := &mockModernDev{numQ: 1, features: blkFeatureFlush}
+	tr := NewModernTransport(dev, nil, nil)
+	writeCfg(tr, 8, 0, 4)
+	writeCfg(tr, 12, blkFeatureFlush, 4)
+	writeCfg(tr, 8, 1, 4)
+	writeCfg(tr, 12, 1, 4) // VIRTIO_F_VERSION_1
+
+	// A driver may clear additional feature words before setting FEATURES_OK.
+	// These writes must not clear FLUSH or VERSION_1 in the first two words.
+	for _, sel := range []uint64{2, 3} {
+		writeCfg(tr, 8, sel, 4)
+		if got := readCfg(tr, 12, 4); got != 0 {
+			t.Errorf("selector %d returned %#x, want zero", sel, got)
+		}
+		writeCfg(tr, 12, 0, 4)
+	}
+	writeCfg(tr, 8, 0xffffffff, 4)
+	writeCfg(tr, 12, 0x1234, 4)
+	if got := readCfg(tr, 12, 4); got != 0 {
+		t.Errorf("unsupported feature word retained %#x, want zero", got)
+	}
+
+	writeCfg(tr, 20, 0x0f, 1)
+	if got := tr.negotiatedFeatures(); got != featureVersion1|blkFeatureFlush {
+		t.Fatalf("negotiated features %#x, want VERSION_1 and FLUSH", got)
+	}
+}
+
 func TestModernQueueSetup(t *testing.T) {
 	t.Parallel()
 
