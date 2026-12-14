@@ -186,10 +186,13 @@ make test-audio
 ```
 
 This is part of `make test`. It checks UEFI virtio-sound PCI/ACPI registration,
-interrupt acknowledgement, and worker cleanup using KVM, then verifies RDP audio
-negotiation, stereo PCM delivery across reconnects, and desktop input/output when
-the client has no audio channel. It does not boot a guest OS, require a sound
-card, or prove that a particular desktop image has a working audio driver.
+interrupt acknowledgement, and worker cleanup using KVM. The RDP tests verify
+audio negotiation and check that resampling 48 kHz guest audio to 44.1 kHz
+preserves the duration and pitch of both stereo channels across reconnects.
+They also check desktop input and output when the client has no audio channel.
+
+The suite does not boot a guest OS, require a sound card, or prove that a
+particular desktop image has a working audio driver.
 The machine check skips when KVM is absent or inaccessible; inspect the verbose
 output when running this target on its own. The preceding `make test-qcow2` step
 in the full suite treats missing KVM as a failure.

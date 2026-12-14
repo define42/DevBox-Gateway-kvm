@@ -11,7 +11,11 @@ import (
 )
 
 const (
-	audioMaxPCM      = 3840 // 20 ms of 48 kHz, stereo, signed 16-bit PCM.
+	// AudioSampleRate is the PCM rate advertised on RDPSND. Some versions
+	// of mstsc play 48 kHz PCM at 44.1 kHz, accumulating delay over time.
+	AudioSampleRate  = 44100
+	audioFrameBytes  = 4                                      // Two signed 16-bit samples.
+	audioMaxPCM      = AudioSampleRate * audioFrameBytes / 50 // 20 ms.
 	audioMaxIncoming = 65539
 	audioMaxBlocks   = 8
 
@@ -166,12 +170,12 @@ func (a *audioState) canSend() bool {
 }
 
 // WriteAudio sends up to 20 ms of interleaved signed 16-bit little-endian
-// stereo PCM at 48 kHz. timestamp is the source's monotonic millisecond clock.
+// stereo PCM at 44.1 kHz. timestamp is the source's monotonic millisecond clock.
 // The caller must pace playback and drop old queued samples when necessary.
 // A false result means that negotiation or acknowledgments are pending; this
 // method never waits for acknowledgment and never retains the caller's PCM.
 func (s *Session) WriteAudio(pcm []byte, timestamp uint32) (bool, error) {
-	if len(pcm) == 0 || len(pcm) > audioMaxPCM || len(pcm)%4 != 0 {
+	if len(pcm) == 0 || len(pcm) > audioMaxPCM || len(pcm)%audioFrameBytes != 0 {
 		return false, errors.New("rdp: invalid PCM audio length")
 	}
 	a := s.audio
@@ -233,9 +237,9 @@ func pcmAudioFormat() []byte {
 	format := make([]byte, 18)
 	binary.LittleEndian.PutUint16(format, 1) // WAVE_FORMAT_PCM
 	binary.LittleEndian.PutUint16(format[2:], 2)
-	binary.LittleEndian.PutUint32(format[4:], 48000)
-	binary.LittleEndian.PutUint32(format[8:], 192000)
-	binary.LittleEndian.PutUint16(format[12:], 4)
+	binary.LittleEndian.PutUint32(format[4:], AudioSampleRate)
+	binary.LittleEndian.PutUint32(format[8:], AudioSampleRate*audioFrameBytes)
+	binary.LittleEndian.PutUint16(format[12:], audioFrameBytes)
 	binary.LittleEndian.PutUint16(format[14:], 16)
 
 	return format

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/binary"
+	"math"
 	"net"
 	"testing"
 	"time"
@@ -29,9 +30,9 @@ func TestRDPDisplayAudioPlaybackReconnect(t *testing.T) {
 			binary.LittleEndian.Uint16(formats[21:]) != 8 {
 			t.Fatalf("connection %d: unexpected audio formats %x", attempt, formats)
 		}
-		wantFormat := []byte{1, 0, 2, 0, 0x80, 0xbb, 0, 0, 0, 0xee, 2, 0, 4, 0, 16, 0, 0, 0}
+		wantFormat := []byte{1, 0, 2, 0, 0x44, 0xac, 0, 0, 0x10, 0xb1, 2, 0, 4, 0, 16, 0, 0, 0}
 		if !bytes.Equal(formats[24:], wantFormat) {
-			t.Fatalf("audio format = %x, want 48 kHz stereo PCM16", formats[24:])
+			t.Fatalf("audio format = %x, want 44.1 kHz stereo PCM16", formats[24:])
 		}
 		binary.LittleEndian.PutUint32(formats[4:], 1) // TSSNDCAPS_ALIVE
 		writeRDPAudioTestMessage(t, conn, formats)
@@ -47,12 +48,7 @@ func TestRDPDisplayAudioPlaybackReconnect(t *testing.T) {
 		code := uint16(0x100 + attempt)
 		writeRDPInputUnicode(t, conn, true, code)
 		assertRDPAudioTestKey(t, input, true, uint32(0x01000000)|uint32(code))
-		pcm := bytes.Repeat([]byte{byte(attempt + 1), 2, 3, 4}, audio.PacketBytes/4)
-		wave := streamRDPAudioTestPCM(t, conn, display, pcm)
-		if len(wave) != 16+len(pcm) || wave[0] != 13 || wave[8] != 0 ||
-			binary.LittleEndian.Uint16(wave[6:]) != 0 || !bytes.Equal(wave[16:], pcm) {
-			t.Fatalf("connection %d: invalid Wave2 header or samples: %x", attempt, wave[:min(16, len(wave))])
-		}
+		assertRDPAudioPlayback(t, conn, display, [2]int{1000 + 100*attempt, 2000 - 100*attempt})
 		if err := conn.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -156,8 +152,19 @@ func assertRDPAudioTestKey(t *testing.T, input *rdpInputSink, down bool, keysym 
 	}
 }
 
-func streamRDPAudioTestPCM(t *testing.T, conn net.Conn, display *RDPDisplay, pcm []byte) []byte {
+func assertRDPAudioPlayback(t *testing.T, conn net.Conn, display *RDPDisplay, hz [2]int) {
 	t.Helper()
+	// Each tone completes an integer number of cycles in a 10 ms guest packet,
+	// so repeating it produces a continuous 48 kHz stereo signal.
+	const amplitude = 12000
+	pcm := make([]byte, 480*4)
+	for frame := range 480 {
+		for channel, frequency := range hz {
+			sample := int16(amplitude * math.Sin(2*math.Pi*float64(frame*frequency)/48000))
+			binary.LittleEndian.PutUint16(pcm[4*frame+2*channel:], uint16(sample))
+		}
+	}
+
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
@@ -178,5 +185,33 @@ func streamRDPAudioTestPCM(t *testing.T, conn net.Conn, display *RDPDisplay, pcm
 		<-done
 	}()
 
-	return readRDPAudioTestMessage(t, conn)
+	// Check duration by frame count, independent of host scheduling. Four
+	// packets fit within the initial RDPSND acknowledgment window.
+	const frames = 441 // 10 ms at 44.1 kHz.
+	var received []byte
+	for block := range 4 {
+		wave := readRDPAudioTestMessage(t, conn)
+		if len(wave) != 16+frames*4 || wave[0] != 13 || wave[8] != byte(block) ||
+			binary.LittleEndian.Uint16(wave[6:]) != 0 {
+			t.Fatalf("Wave2 block %d: length %d, header %x", block, len(wave), wave[:min(16, len(wave))])
+		}
+		received = append(received, wave[16:]...)
+	}
+
+	// Measure the amplitude at each original frequency, independent of filter
+	// phase. The tolerance allows a short startup transient. Simply trimming
+	// or relabeling 48 kHz samples would shift both tones away from these bins.
+	for channel, frequency := range hz {
+		var sine, cosine float64
+		for frame := range len(received) / 4 {
+			sample := float64(int16(binary.LittleEndian.Uint16(received[4*frame+2*channel:])))
+			s, c := math.Sincos(2 * math.Pi * float64(frame*frequency) / 44100)
+			sine += sample * s
+			cosine += sample * c
+		}
+		got := 2 * math.Hypot(sine, cosine) / float64(len(received)/4)
+		if math.Abs(got-amplitude) > amplitude*0.1 {
+			t.Fatalf("channel %d at %d Hz: amplitude %.1f, want %d ±10%%", channel, frequency, got, amplitude)
+		}
+	}
 }

@@ -177,7 +177,7 @@ func (v *VMM) Init() (initErr error) {
 	}
 	if v.Audio == "rdp" {
 		m.AddSound(v.rdpDisplay)
-		log.Print("Audio: virtio-snd playback through RDP (48 kHz, stereo PCM16)")
+		log.Print("Audio: virtio-snd playback (48 kHz) through RDP (44.1 kHz, stereo PCM16)")
 	}
 
 	v.Machine = m

@@ -606,14 +606,19 @@ and inspect guest CPU use when diagnosing choppy scrolling. Managed worker outpu
 
 ## Audio
 
-Managed gateway desktops enable sound playback by default through their RDP
-connection. The gateway starts each VM with a virtio-snd sound card and streams
-stereo, signed 16-bit PCM at 48 kHz to the connected client. No host sound card,
-audio-device passthrough, or additional gateway setting is required.
+Managed gateway desktops enable sound playback over RDP by default. The guest's
+virtio-snd card runs at 48 kHz. The gateway resamples the audio to 44.1 kHz for
+the RDP audio channel (RDPSND). Both use stereo, signed 16-bit PCM. No host sound
+card, audio-device passthrough, or additional gateway setting is required.
 
-After upgrading, stop and start an existing desktop from the dashboard to create
-a worker with audio enabled. Reconnecting or rebooting inside an already-running
-guest does not change that worker's audio configuration.
+In tests with Windows Remote Desktop Connection (`mstsc.exe`), sending 48 kHz
+PCM over RDP lowered the pitch and caused playback to fall progressively behind
+the source. Resampling each 10 ms of guest audio from 480 to 441 stereo frames
+preserves the pitch and playback duration without changing the guest sound card.
+
+After upgrading, stop and start an existing desktop from the dashboard to run
+the updated worker. Reconnecting or rebooting inside the guest keeps the
+existing worker and its audio settings.
 
 Playback requires both:
 

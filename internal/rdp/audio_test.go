@@ -52,7 +52,13 @@ func TestAudioStaticChannelNegotiation(t *testing.T) {
 		t.Fatal("negotiation did not notify writer")
 	}
 	output := audioOutputFixture(t, conn.outgoing.Bytes())
-	if len(output) != 2 || !bytes.Equal(output[0], audioPDU(audioFormats, serverAudioFormats())) ||
+	wantFormat := []byte{
+		1, 0, 2, 0, // WAVE_FORMAT_PCM, stereo.
+		0x44, 0xac, 0, 0, // 44,100 frames/s.
+		0x10, 0xb1, 2, 0, // 176,400 bytes/s.
+		4, 0, 16, 0, 0, 0, // Block alignment, bits/sample, no extension.
+	}
+	if len(output) != 2 || !bytes.Equal(output[0], audioFormatsFixture(8, 0, wantFormat)) ||
 		!bytes.Equal(output[1], audioPDU(audioTraining, []byte{1, 0, 0, 0})) {
 		t.Fatalf("unexpected audio negotiation: %x", output)
 	}
@@ -180,29 +186,38 @@ func TestAudioQualityRacesTimeoutOnlySendsTrainingOnce(t *testing.T) {
 
 func TestAudioWaveEncodingAndFragmentation(t *testing.T) {
 	t.Parallel()
-	pcm := make([]byte, audioMaxPCM)
-	for i := range pcm {
-		pcm[i] = byte(i)
-	}
-	for _, version := range []uint16{5, 8} {
-		t.Run(string(rune('0'+version)), func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version uint16
+		size    int
+	}{
+		{"Wave10ms", 5, 1764},
+		{"Wave20ms", 5, 3528},
+		{"Wave2_10ms", 8, 1764},
+		{"Wave2_20ms", 8, 3528},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			pcm := make([]byte, tc.size)
+			for i := range pcm {
+				pcm[i] = byte(i)
+			}
 			conn := &graphicsTestConn{}
-			s := &Session{conn: conn, audio: &audioState{channel: 1004, phase: audioPlaying, version: version, format: 2}}
+			s := &Session{conn: conn, audio: &audioState{channel: 1004, phase: audioPlaying, version: tc.version, format: 2}}
 			if sent, err := s.WriteAudio(pcm, 0x12345678); !sent || err != nil {
 				t.Fatalf("write audio = %v, %v", sent, err)
 			}
 			output := audioOutputFixture(t, conn.outgoing.Bytes())
 			var decoded []byte
-			if version == 8 {
+			if tc.version == 8 {
 				if len(output) != 1 || len(output[0]) != len(pcm)+16 || output[0][0] != 13 ||
 					binary.LittleEndian.Uint16(output[0][2:]) != uint16(len(pcm)+12) ||
 					binary.LittleEndian.Uint32(output[0][12:]) != 0x12345678 {
-					t.Fatalf("invalid Wave2 framing: %x", output[0][:16])
+					t.Fatalf("invalid Wave2 framing: %x", output)
 				}
 				decoded = output[0][16:]
 			} else {
-				if len(output) != 2 || len(output[0]) != 16 || output[0][0] != 2 ||
+				if len(output) != 2 || len(output[0]) != 16 || len(output[1]) != len(pcm) || output[0][0] != 2 ||
 					binary.LittleEndian.Uint16(output[0][2:]) != uint16(len(pcm)+8) ||
 					!bytes.Equal(output[1][:4], make([]byte, 4)) {
 					t.Fatalf("invalid legacy Wave framing: %x", output)
@@ -320,7 +335,7 @@ func TestAudioUnsupportedAndMalformedMessages(t *testing.T) {
 	if err := s.readAudioChannel(1004, oversized); err != nil || s.audio.fragments.data != nil {
 		t.Fatal("oversized input allocated memory or terminated desktop")
 	}
-	for _, pcm := range [][]byte{nil, {1}, make([]byte, audioMaxPCM+4)} {
+	for _, pcm := range [][]byte{nil, {1}, make([]byte, 3528+4)} {
 		if _, err := s.WriteAudio(pcm, 0); err == nil {
 			t.Fatal("accepted invalid PCM length")
 		}
@@ -330,7 +345,13 @@ func TestAudioUnsupportedAndMalformedMessages(t *testing.T) {
 func TestAudioSelectClientFormat(t *testing.T) {
 	t.Parallel()
 	other := pcmAudioFormat()
-	binary.LittleEndian.PutUint32(other[4:], 44100)
+	binary.LittleEndian.PutUint32(other[4:], 48000)
+	binary.LittleEndian.PutUint32(other[8:], 192000)
+	a := &audioState{phase: audioWaitFormats}
+	a.readPDU(audioFormatsFixture(8, 1, other))
+	if !a.disabled || a.phase != audioIdle {
+		t.Fatal("enabled audio for a client offering only 48 kHz PCM")
+	}
 	data := audioFormatsFixture(8, 1, other, pcmAudioFormat())[4:]
 	index, version, supported, err := selectAudioFormat(data)
 	if err != nil || !supported || index != 1 || version != 8 {

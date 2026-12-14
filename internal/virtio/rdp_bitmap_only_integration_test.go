@@ -37,7 +37,7 @@ func TestRDPBackendBitmapOnlyPreservesDisplayAndAudio(t *testing.T) {
 			joinRDPInputTestChannelsWithInitial(t, conn, initial, channels...)
 			confirmRDPInputTestActive(t, conn)
 			audio := readRDPBitmapOnlyChannel(t, conn, 1005)
-			if len(audio) != 42 || audio[0] != 7 {
+			if len(audio) != 42 || audio[0] != 7 || binary.LittleEndian.Uint32(audio[28:]) != 44100 {
 				t.Fatalf("audio format offer = %x", audio)
 			}
 			caps := readRDPDiagnosticDynamicMessage(t, conn)

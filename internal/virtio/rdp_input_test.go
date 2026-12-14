@@ -259,7 +259,9 @@ func rdpInputConnectInitialWithGraphics(version uint32, graphics bool, channels 
 	rdpInputPut16(core, 8, 800)
 	rdpInputPut16(core, 10, 600)
 	if graphics {
-		rdpInputPut16(core, 144, 0x100) // RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL
+		rdpInputPut16(core, 140, 24)    // highColorDepth
+		rdpInputPut16(core, 142, 8)     // RNS_UD_32BPP_SUPPORT
+		rdpInputPut16(core, 144, 0x102) // SUPPORT_DYNVC_GFX_PROTOCOL | WANT_32BPP_SESSION
 	}
 	if len(channels) != 0 {
 		network := make([]byte, 8+12*len(channels))

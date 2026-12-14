@@ -574,13 +574,14 @@ func (d *RDPDisplay) serveConn(conn net.Conn, trace *rdpBackendTrace) (serveErr 
 func (d *RDPDisplay) writeAudio(session *rdp.Session, stop <-chan struct{}) error {
 	sub := d.audio.Subscribe()
 	defer sub.Close()
+	var resampler rdpAudioResampler
 	changed := session.AudioChanged()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	announced := false
 	for {
 		if !announced && session.AudioReady() {
-			log.Print("rdp: client using PCM audio (48 kHz, stereo, 16-bit)")
+			log.Print("rdp: client using PCM audio (44.1 kHz, stereo, 16-bit)")
 			announced = true
 		}
 		select {
@@ -598,9 +599,11 @@ func (d *RDPDisplay) writeAudio(session *rdp.Session, stop <-chan struct{}) erro
 				return nil
 			}
 			if !session.AudioCanSend() {
+				resampler.reset()
+
 				continue
 			}
-			if _, err := session.WriteAudio(packet.PCM, packet.Timestamp); err != nil {
+			if _, err := session.WriteAudio(resampler.convert(packet), packet.Timestamp); err != nil {
 				return err
 			}
 		}

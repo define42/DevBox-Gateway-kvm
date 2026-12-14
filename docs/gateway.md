@@ -293,12 +293,16 @@ CPU, resolution, content, and the active encoding path still determine actual
 performance. See the
 [runtime pacing reference](runtime.md#rdp-graphics-pacing) for details.
 
-Managed VMs enable audio playback by default: 48 kHz stereo, signed 16-bit PCM
-over RDP. The guest needs the `virtio_snd` driver and a working desktop audio
-stack. The downloaded file requests sound on the client and disables microphone
-capture. Enable local sound in the client; an audio-disabled or unsupported
-client can still use graphics and input. Restart existing VMs after upgrading
-to an audio-enabled worker. See [audio requirements and troubleshooting](runtime.md#audio).
+Managed VMs enable audio playback by default. The guest needs the `virtio_snd`
+driver and a working desktop audio stack. The gateway resamples the guest's
+48 kHz audio to 44.1 kHz stereo, signed 16-bit PCM for RDP to prevent playback
+drift in Windows Remote Desktop Connection (`mstsc.exe`).
+
+The downloaded file requests sound on the client and disables microphone
+capture. Enable local sound in the client. Graphics and input still work if
+the client disables audio or lacks support for the offered format. After an
+upgrade, stop and start existing VMs from the dashboard to apply the change.
+See [audio requirements and troubleshooting](runtime.md#audio).
 
 Clipboard redirection and microphone capture are not implemented. The
 downloaded file's clipboard preference does not add server-side support.
