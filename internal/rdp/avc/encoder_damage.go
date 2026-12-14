@@ -12,6 +12,22 @@ type damageCodecEncoder interface {
 	encodeDamage(i420 []byte, force bool, timestamp int64, unchanged []bool) ([]byte, error)
 }
 
+// ChangedBlocks counts 16x16 output blocks with changed I420 samples in the
+// most recently prepared frame. The counts remain available after EncodePrepared.
+// It returns (0, 0) for unchanged frames and when no change mask is available.
+func (e *Encoder) ChangedBlocks() (changed, total int) {
+	if !e.preparedHints || e.retry {
+		return 0, 0
+	}
+	for _, same := range e.unchanged {
+		if !same {
+			changed++
+		}
+	}
+
+	return changed, len(e.unchanged)
+}
+
 func (e *Encoder) encodeWithDamageHints() ([]byte, error) {
 	timestamp := e.frame * 1000 / int64(e.frameRate)
 	if codec, ok := e.codec.(damageCodecEncoder); ok && e.preparedHints {

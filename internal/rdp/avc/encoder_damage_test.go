@@ -28,6 +28,36 @@ func (c *macroblockCodec) encodeDamage(
 	return c.damageCodec.encode(pixels, force, timestamp)
 }
 
+func TestEncoderChangedBlocks(t *testing.T) {
+	t.Parallel()
+	encoder, err := NewEncoder(64, 48)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer encoder.Close()
+	img := image.NewRGBA(image.Rect(0, 0, 64, 48))
+	// A guest may publish the full desktop even for a single changed pixel.
+	encode := func(force bool, wantChanged, wantTotal int) {
+		t.Helper()
+		if err := encoder.PrepareDamage(img, []image.Rectangle{img.Rect}, force); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := encoder.EncodePrepared(); err != nil {
+			t.Fatal(err)
+		}
+		if changed, total := encoder.ChangedBlocks(); changed != wantChanged || total != wantTotal {
+			t.Fatalf("changed blocks = %d/%d, want %d/%d", changed, total, wantChanged, wantTotal)
+		}
+	}
+	encode(false, 0, 0)
+	img.SetRGBA(63, 47, color.RGBA{R: 255, A: 255})
+	encode(false, 1, 12)
+	encode(false, 0, 0)
+	fillExactHintRegion(img, img.Rect, color.RGBA{G: 255, A: 255})
+	encode(false, 12, 12)
+	encode(true, 0, 0)
+}
+
 func TestEncoderDamageHintsCoverEveryChangedSample(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -119,10 +149,16 @@ func TestEncoderDamageHintsResetForRefreshRetryAndGeometry(t *testing.T) {
 		len(codec.hints) == 0 {
 		t.Fatalf("partial failure did not exercise hints: %v", err)
 	}
+	if changed, total := encoder.ChangedBlocks(); changed != 0 || total != 0 {
+		t.Fatalf("failed encode retained changed blocks: %d/%d", changed, total)
+	}
 	img.SetRGBA(49, 33, color.RGBA{G: 255, A: 255})
 	if _, err := encoder.EncodeDamage(img, []image.Rectangle{image.Rect(49, 33, 50, 34)}, false); err != nil ||
 		codec.hints != nil || !codec.force || !bytes.Equal(codec.pixels, referenceI420(64, 48, img)) {
 		t.Fatalf("retry reused unsafe hints or lost failed changes: %v", err)
+	}
+	if changed, total := encoder.ChangedBlocks(); changed != 0 || total != 0 {
+		t.Fatalf("retry retained changed blocks: %d/%d", changed, total)
 	}
 	if _, err := encoder.EncodeDamage(img, []image.Rectangle{}, true); err != nil || codec.hints != nil || !codec.force {
 		t.Fatalf("refresh reused hints: %v", err)

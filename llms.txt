@@ -17,7 +17,8 @@
 - make docker and its make docker-purego alias use Go H.264 with 2D rendering.
   Host GPU acceleration and native guest 3D processing are not supported.
 - H.264 always uses the bundled Go software encoder with four slices. Display
-  pacing is 30 FPS, rising to 60 during left-button dragging when client feedback allows it.
+  pacing adapts from 30 to 60 FPS during left-button dragging or sustained screen
+  motion when processing time and client feedback allow.
 - Source builds require Go 1.27.5 or newer. Running guests requires Linux KVM
   access, Linux 6.12+ with Landlock ABI 6 and seccomp, and cgroup v2. The packaged
   service additionally requires systemd 254+ and an external LDAP directory.

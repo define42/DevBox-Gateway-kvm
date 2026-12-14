@@ -261,10 +261,10 @@ the entered password in the TLS-protected Client Info packet. The profile retain
 certificate; it contains neither a password nor a `public mode` setting.
 
 The guest console accepts one RDP connection at a time. Managed VMs enable H.264,
-with bitmap fallback for clients without AVC420 support. AVC420 pacing is fixed
-at 30 FPS, rising to 60 during left-button dragging when client feedback allows
-it. The boost ends on release or after 150 ms without drag movement. Bitmap
-fallback stays at 30 FPS.
+with bitmap fallback for clients without AVC420 support. AVC420 pacing adapts
+automatically. The normal 30 FPS ceiling can rise to 60 FPS during left-button
+dragging or sustained screen motion when processing time and client feedback
+allow. Bitmap fallback stays capped at 30 FPS.
 Display H.264 encoding uses four slices; the codec can use fewer for very small
 pictures. The cap is applied before copying the framebuffer for encoding,
 converting colors, and invoking the full-picture H.264 codec.

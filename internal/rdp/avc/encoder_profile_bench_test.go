@@ -9,8 +9,7 @@ import (
 var errBenchmarkEmptyAccessUnit = errors.New("scroll frame produced empty access unit")
 
 // BenchmarkOfficeProfileBudget measures the work budget of one nominal second
-// for four software sessions at explicit 30/60-FPS codec rates. Both named RDP
-// profiles now cap at 30 FPS; 60 FPS remains a reference workload. Each stream
+// for four software sessions at explicit 30/60-FPS codec rates. Each stream
 // alternates the same two immutable scrolling pictures, encoding identical changes
 // per frame. Sampling an alternating 60-Hz source at 30 Hz would instead select
 // identical pictures and incorrectly measure unchanged-frame suppression.

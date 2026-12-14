@@ -423,28 +423,30 @@ A virtio-tablet-only guest continues to use absolute input.
 
 ### RDP graphics pacing
 
-H.264 display pacing is fixed at 30 FPS, rising to 60 FPS during left-button
-dragging. The boost ends on button release or after 150 ms without drag movement.
-Absolute and relative pointer movement are supported; ordinary pointer motion
-and scrolling keep the base rate. Bitmap output remains capped at 30 FPS.
+H.264 display pacing adapts automatically. The normal ceiling is 30 FPS.
+Sustained motion such as video playback or fast scrolling can raise the
+ceiling to 60 FPS. The writer counts 16×16 blocks whose pixels changed, so a
+guest repainting the entire screen for a blinking cursor won't trigger a
+boost. It checks the average time from capture through encoding and writing
+to the client, without polling host CPU usage. The boost expires after
+300 ms without enough motion or processing headroom.
 
-The H.264 cap is applied before copying the framebuffer for encoding and
-converting colors. H.264 still encodes a full picture for each changed output
-frame: the frame cap reduces how often this work runs rather than making the
-codec encode individual dirty rectangles. Pending damage is combined into the
-next frame; unchanged screens do not incur periodic encoding. Input, cursor
-updates, and audio are not rate-limited by graphics pacing.
+Dragging with the left button also raises the ceiling to 60 FPS for both
+absolute and relative pointer movement. The drag boost ends on release or
+after 150 ms without movement. Sustained screen motion can still qualify
+independently. Bitmap output and legacy linear-framebuffer capture remain
+capped at 30 FPS.
 
-The 30/60 FPS rates are upper bounds. Guest publication rate, encoding time,
-and acknowledgement-based congestion control can reduce the delivered rate.
-Dragging retains the existing two-frame acknowledgement window and congestion
-limits. Legacy linear-framebuffer capture stays at 30 FPS, so the boost requires
-faster guest updates.
-Only changed frames are encoded; 60 FPS can roughly double per-second encoding
-work while dragging compared with 30 FPS. The historical
+The writer applies the cap before copying and converting pixels. It combines
+pending changes into the next frame and skips periodic captures when idle.
+Graphics pacing leaves input, cursor updates, and audio unaffected. Both
+rates retain the two-frame acknowledgement window and congestion control.
+Guest update rate, encoding time, and client feedback can all limit delivery.
+
+H.264 encodes a full picture for each changed output frame. Sustaining 60 FPS
+can roughly double the encoding work per second compared with 30 FPS. The
 [four-stream work-budget measurements](benchmarks/office-profile-2026-10-12/README.md)
-compare earlier fixed 30 FPS and 60 FPS caps; they do not reflect the current
-adaptive pacing.
+compare earlier fixed 30 FPS and 60 FPS caps.
 
 ### Guest graphics
 
@@ -591,11 +593,11 @@ is too small to split into four. This fixed count is independent of guest CPUs
 and the worker's Go execution budget. Available CPU time still limits actual
 parallel execution. Telemetry reports the effective codec slice count.
 
-H.264 display sessions use 30 fps, rising to 60 during left-button dragging
-when client feedback allows it. The standalone encoder API
-retains its 60 fps default. Bitmap output is capped at 30 fps. Dirty rectangles
-reduce pixel conversion/copying, bitmap updates use 64×64 tiles, and a slow client receives the latest frame rather than an expanding
-queue. H.264 still encodes a complete picture using references to previous
+Display sessions use [adaptive pacing](#rdp-graphics-pacing). The standalone
+encoder API retains its 60 FPS default. Bitmap output is capped at 30 FPS.
+Dirty rectangles reduce pixel conversion and copying. Bitmap updates use
+64×64 tiles. The writer coalesces changes so a slow client receives the
+latest frame. H.264 still encodes a complete picture using references to previous
 frames. IDR frames are sent for initialization, resize, refresh, and recovery;
 the software path disables deblocking to reduce latency. A two-frame decode
 window and acknowledgement-based pacing also bound the work sent to a client.

@@ -12,12 +12,111 @@ import (
 	"github.com/define42/DevBox-Gateway-kvm/internal/rdp/avc"
 )
 
-func TestRDPDisplayFixedPacing(t *testing.T) {
+func TestRDPLinearDisplayFixedPacing(t *testing.T) {
 	t.Parallel()
 	d := newRDPTestDisplayWithConfig(t, RDPConfig{H264: true})
 	if got := d.linearInterval; got != time.Second/30 {
 		t.Fatalf("linear capture interval = %v, want 30 FPS", got)
 	}
+}
+
+func TestRDPAdaptiveMotion(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := &rdpFrameWriter{graphics: true, session: &rdp.Session{}}
+		const base, fast = time.Second / 30, time.Second / 60
+		check := func(want time.Duration) {
+			t.Helper()
+			if got := w.frameInterval(); got != want {
+				t.Fatalf("frame interval = %v, want %v", got, want)
+			}
+		}
+		for i := range 12 {
+			w.lastFrame = time.Now()
+			w.motion.observe(w.lastFrame, 250, 4000)
+			if i < 5 {
+				check(base)
+			} else {
+				check(fast)
+			}
+			time.Sleep(base)
+		}
+		// Brief quiet periods should not cause the cap to oscillate.
+		time.Sleep(100 * time.Millisecond)
+		check(fast)
+		time.Sleep(200 * time.Millisecond)
+		check(base)
+		w.motion.observe(time.Now(), 4000, 4000)
+		check(base)
+	})
+}
+
+func TestRDPMotionRequiresSustainedChangesAndHeadroom(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name           string
+		changed, total int
+		spacing, work  time.Duration
+	}{
+		{"small area", 249, 4000, time.Second / 30, 0},
+		{"tiny surface", 1, 1, time.Second / 30, 0},
+		{"slow publication", 4000, 4000, time.Second / 20, 0},
+		{"slow processing", 4000, 4000, time.Second / 30, 15 * time.Millisecond},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var motion rdpMotion
+				for range 24 {
+					start := time.Now()
+					time.Sleep(tt.work)
+					motion.observe(start, tt.changed, tt.total)
+					if motion.active() {
+						t.Fatal("unexpected fast pacing")
+					}
+					time.Sleep(tt.spacing - tt.work)
+				}
+			})
+		})
+	}
+}
+
+func TestRDPMotionBacksOffAndRecovers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var motion rdpMotion
+		stream := func(work time.Duration) {
+			for range 12 {
+				start := time.Now()
+				time.Sleep(work)
+				motion.observe(start, 4000, 4000)
+				time.Sleep(time.Second/30 - work)
+			}
+		}
+		stream(5 * time.Millisecond)
+		if !motion.active() {
+			t.Fatal("sustained motion did not increase the rate")
+		}
+		// The fast frames alone would be frequent enough to sustain a boost.
+		// Together the two costs exceed the available processing budget.
+		for i := range 24 {
+			start := time.Now()
+			work := 8 * time.Millisecond
+			if i%2 == 0 {
+				work = 25 * time.Millisecond
+			}
+			time.Sleep(work)
+			motion.observe(start, 4000, 4000)
+			time.Sleep(max(0, time.Second/60-work))
+		}
+		if motion.active() {
+			t.Fatal("alternating fast and slow frames renewed the boost")
+		}
+		stream(5 * time.Millisecond)
+		if !motion.active() {
+			t.Fatal("fast pacing did not recover")
+		}
+	})
 }
 
 func TestRDPFrameIntervals(t *testing.T) {
@@ -158,6 +257,7 @@ func TestRDPResizeRetainsPacing(t *testing.T) {
 	writer := &rdpFrameWriter{
 		session: &rdp.Session{Width: 128, Height: 128, BitsPerPixel: 32},
 		width:   64, height: 64, graphics: true,
+		motion: rdpMotion{until: time.Now().Add(time.Hour)},
 	}
 	defer writer.close()
 	if err := writer.updateSize(); err != nil {
@@ -166,8 +266,9 @@ func TestRDPResizeRetainsPacing(t *testing.T) {
 	if got := writer.frameInterval(); got != time.Second/30 {
 		t.Fatalf("resize changed base interval: %v", got)
 	}
-	// Bitmap fallback must not raise the base ceiling.
-	if !writer.updateGraphics(nil) || writer.frameInterval() != time.Second/30 {
-		t.Fatal("bitmap fallback changed the base frame rate")
+	// A later AVC session must not inherit motion from before fallback.
+	writer.motion.until = time.Now().Add(time.Hour)
+	if !writer.updateGraphics(nil) || writer.frameInterval() != time.Second/30 || writer.motion.active() {
+		t.Fatal("bitmap fallback retained motion pacing")
 	}
 }

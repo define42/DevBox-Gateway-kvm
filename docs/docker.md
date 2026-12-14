@@ -191,9 +191,9 @@ address. The gateway's built-in self-signed mode also works on LAN addresses;
 clients must explicitly trust that certificate.
 
 All gateway settings are passed through environment variables from `.env` or
-the shell. H.264 display pacing is fixed at 30 FPS, rising to 60 during
-left-button dragging. The boost ends on release or after 150 ms without drag
-movement; client acknowledgements can reduce the rate. Bitmap fallback stays
+the shell. [H.264 pacing](runtime.md#rdp-graphics-pacing) automatically raises
+the 30 FPS ceiling to 60 FPS during left-button dragging or sustained screen
+motion when processing time and client feedback allow. Bitmap fallback stays
 capped at 30 FPS. Display H.264 encoding uses four slices, with fewer only for
 pictures too small for the codec to split into four. `H264_QP` controls H.264
 compression quality with a default of `20` and an inclusive range of `0`–`51`. Lower values improve

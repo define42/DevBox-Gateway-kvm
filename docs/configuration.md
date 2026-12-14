@@ -111,10 +111,10 @@ that are too small to split into four slices. The count is fixed in the display
 implementation and is not reduced according to the guest CPU count or host CPU
 budget. Actual encoding concurrency still depends on available CPU time.
 
-Display pacing is fixed at 30 FPS, rising to 60 during left-button dragging.
-The boost ends on release or after 150 ms without drag movement. Bitmap fallback
-stays at 30 FPS, and client acknowledgements can reduce the H.264 rate. See
-[RDP graphics pacing](runtime.md#rdp-graphics-pacing) for the full behavior.
+[H.264 pacing](runtime.md#rdp-graphics-pacing) adapts automatically. Left-button
+dragging or sustained screen motion can raise the 30 FPS ceiling to 60 FPS.
+Frame processing time and client feedback can limit the delivered rate.
+Bitmap fallback stays capped at 30 FPS.
 
 Managed desktops enable virtio-snd playback over RDP automatically; there is no
 separate gateway audio setting. Guests need the `virtio_snd` driver and an audio

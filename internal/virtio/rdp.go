@@ -189,8 +189,8 @@ func NewRDPDisplayWithConfig(options RDPConfig) (*RDPDisplay, error) {
 		if err != nil {
 			return nil, err
 		}
-		log.Printf("rdp: H.264 encoder=%s base_fps=%d drag_fps=%d qp=%d",
-			encoder.Backend(), rdpBaseFrameRate, avc.FrameRate, qp)
+		log.Printf("rdp: H.264 encoder=%s base_fps=%d drag_fps=%d motion_fps=%d qp=%d",
+			encoder.Backend(), rdpBaseFrameRate, avc.FrameRate, avc.FrameRate, qp)
 		encoder.Close()
 	}
 	config := options.TLS
@@ -721,6 +721,7 @@ func (d *RDPDisplay) writeFrames(
 
 type rdpFrameWriter struct {
 	interaction *rdpInteraction
+	motion      rdpMotion
 	session     *rdp.Session
 	bitmap      *rdp.BitmapEncoder
 	avc         *avc.Encoder
@@ -827,7 +828,7 @@ func (w *rdpFrameWriter) updateGraphics(conn net.Conn) bool {
 func (w *rdpFrameWriter) frameInterval() time.Duration {
 	if w.graphics {
 		frameRate := rdpBaseFrameRate
-		if w.interaction.active() {
+		if w.interaction.active() || w.motion.active() {
 			frameRate = avc.FrameRate
 		}
 		base := time.Second / time.Duration(frameRate)
@@ -841,9 +842,8 @@ func (w *rdpFrameWriter) frameInterval() time.Duration {
 	return time.Second / rdpBaseFrameRate
 }
 
-// frameDeadline recomputes the deadline from the last send so ACK feedback and
-// drag activity can adjust an already scheduled frame. nextFrame remains the
-// initial/test hook.
+// Recompute from the last capture so ACK feedback and motion can adjust
+// an already scheduled frame. nextFrame supplies the initial deadline.
 func (w *rdpFrameWriter) frameDeadline() time.Time {
 	if !w.lastFrame.IsZero() {
 		return w.lastFrame.Add(w.frameInterval())
@@ -853,6 +853,7 @@ func (w *rdpFrameWriter) frameDeadline() time.Time {
 }
 
 func (w *rdpFrameWriter) close() {
+	w.motion = rdpMotion{}
 	if w.avc != nil {
 		w.avc.Close()
 		w.avc = nil
@@ -916,7 +917,7 @@ func (w *rdpFrameWriter) ensureAVC() (bool, error) {
 	}
 	width, height := w.session.Size()
 	encoder, err := avc.NewEncoderWithOptions(width, height, avc.Options{
-		// Keep the codec clock stable while capture pacing changes with dragging.
+		// Keep the codec clock stable across capture rate changes.
 		Threads: rdpH264Slices, Measure: w.stats.measuring(), FrameRate: avc.FrameRate,
 		QP: w.h264QP,
 	})
@@ -968,7 +969,15 @@ func (w *rdpFrameWriter) writeGraphics(display *framebuffer) (bool, error) {
 	data, err := w.avc.EncodePrepared()
 	source := image.Rect(0, 0, w.frame.width, w.frame.height)
 
-	return w.writeAVC(data, err, source, damage, force)
+	sent, err := w.writeAVC(data, err, source, damage, force)
+	// Unchanged captures also advance the reader's sequence. Count only
+	// delivered changes, excluding empty payloads and forced refreshes.
+	if err == nil && sent && !force && len(data) != 0 {
+		changed, total := w.avc.ChangedBlocks()
+		w.motion.observe(w.lastFrame, changed, total)
+	}
+
+	return sent, err
 }
 
 func (w *rdpFrameWriter) writeAVC(
