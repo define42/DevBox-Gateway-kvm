@@ -7,8 +7,9 @@
 - Module: github.com/define42/DevBox-Gateway-kvm; executable: devbox-kvm.
 - Application entry points are at the repository root. The commands are serve,
   boot, probe, seed, and auth-user; use each command's -help for current flags.
-- Releases publish Linux amd64 DEB/RPM packages and checksums only; container
-  images and standalone binary archives are not released. Packages install
+- Package releases publish Linux amd64 DEB/RPM packages and checksums.
+  Separate [GNOME releases](images/README.md) provide compressed QCOW2
+  desktop images, checksums and manifests. Packages install
   /usr/bin/devbox-kvm and a systemd service configured through
   /etc/devbox-kvm/devbox-kvm.env, with private state in /var/lib/devbox-kvm.
 - Default source build: make devbox-kvm, or CGO_ENABLED=0 go build -o devbox-kvm .

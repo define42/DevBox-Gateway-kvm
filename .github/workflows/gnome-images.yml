@@ -1,15 +1,19 @@
 name: GNOME desktop images
 
 on:
+  push:
+    branches: [main]
+    paths: [images/VERSION]
   pull_request:
     paths:
       - Makefile
       - images/**
       - .github/workflows/gnome-images.yml
+      - .github/scripts/image-release*.sh
   workflow_dispatch:
     inputs:
       image:
-        description: Desktop image to build and boot-test
+        description: Desktop image to build and boot-test (publishes a release on main)
         type: choice
         default: ubuntu26.04-gnome
         options:
@@ -19,9 +23,8 @@ on:
           - rocky10-gnome
           - all
       image_version:
-        description: Image version (MAJOR.MINOR.PATCH)
+        description: Image version (MAJOR.MINOR.PATCH, defaults to images/VERSION)
         type: string
-        default: '0.0.0'
 
 permissions:
   contents: read
@@ -32,6 +35,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       images: ${{ steps.recipes.outputs.images }}
+      version: ${{ steps.recipes.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,9 +45,18 @@ jobs:
         id: recipes
         env:
           REQUESTED: ${{ inputs.image || 'all' }}
+          REQUESTED_VERSION: ${{ inputs.image_version }}
         run: |
+          version=${REQUESTED_VERSION:-$(cat images/VERSION)}
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Expected a numeric MAJOR.MINOR.PATCH image version.' >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           images=(ubuntu26.04-gnome ubuntu26.10-gnome rocky9-gnome rocky10-gnome)
           find images -type f -name '*.sh' -exec shellcheck {} +
+          shellcheck .github/scripts/image-release*.sh
+          bash .github/scripts/image-release-test.sh
           for image in "${images[@]}"; do
             make image-check IMAGE="$image"
           done
@@ -54,7 +67,7 @@ jobs:
 
   image:
     needs: check
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -63,33 +76,63 @@ jobs:
         image: ${{ fromJSON(needs.check.outputs.images) }}
     env:
       IMAGE: ${{ matrix.image }}
+      IMAGE_VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Build and boot the image on KVM
-        env:
-          IMAGE_VERSION: ${{ inputs.image_version || '0.0.0' }}
         run: |
-          if [[ ! $IMAGE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo 'Expected a numeric MAJOR.MINOR.PATCH image version.' >&2
-            exit 1
-          fi
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends acl gpg gpgv qemu-system-x86 qemu-utils ubuntu-keyring xorriso
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sudo apt-get install -y --no-install-recommends gpg gpgv qemu-system-x86 qemu-utils ubuntu-keyring xorriso zstd
+          # udev can reset a one-time ACL between boots. Keep the ephemeral
+          # runner as the device owner even when /dev/kvm gets recreated.
+          printf 'KERNEL=="kvm", OWNER:="%s", MODE:="0660"\n' "$(id -un)" |
+            sudo tee /etc/udev/rules.d/99-devbox-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --action=add --name-match=kvm --settle
           make image
           make image-test
 
+      - name: Compress the tested disk
+        working-directory: dist/images/${{ matrix.image }}
+        run: zstd -T2 -3 --rm "$IMAGE-v$IMAGE_VERSION.qcow2"
+
       - name: Upload the tested image, checksum and manifest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.image }}-${{ github.run_attempt }}
+          name: ${{ matrix.image }}
+          overwrite: true
           path: |
-            dist/images/${{ matrix.image }}/*.qcow2
+            dist/images/${{ matrix.image }}/*.qcow2.zst
             dist/images/${{ matrix.image }}/*.sha256
             dist/images/${{ matrix.image }}/*.manifest.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  release:
+    needs: [check, image]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*-gnome'
+          path: ${{ runner.temp }}/gnome-images
+      - name: Verify all selected images and publish a single release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ${{ needs.check.outputs.images }}
+          IMAGE_VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          mapfile -t images < <(jq -r '.[]' <<< "$IMAGES")
+          bash .github/scripts/image-release.sh "$IMAGE_VERSION" "${images[@]}"

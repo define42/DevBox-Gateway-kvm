@@ -17,6 +17,44 @@ XWayland and PipeWire. Ubuntu keeps AppArmor and normal Docker socket
 permissions. Use `sudo docker` from the provisioned account. Rocky keeps
 SELinux and uses NetworkManager.
 
+## Download a desktop image
+
+Open [GNOME desktop image releases](https://github.com/define42/DevBox-Gateway-kvm/releases?q=gnome-images)
+and select one release. In **Assets**, download the `.qcow2.zst` and
+`.qcow2.sha256` files for the same desktop into an empty directory.
+The optional `.manifest.json` records the build source. On Ubuntu, install
+`zstd` with `sudo apt-get install zstd` if needed.
+
+For example, to prepare Rocky Linux 10 version 1.0.0, run
+
+```bash
+disk=rocky10-gnome-v1.0.0.qcow2
+zstd -d "$disk.zst"
+sha256sum --check "$disk.sha256"
+```
+
+For an archive split into numbered parts, download every part and replace the
+`zstd -d` line with `cat "$disk".zst.part-* | zstd -d > "$disk"`. The checksum
+covers the **uncompressed QCOW2**. After it passes, [upload that disk](#connect-through-the-gateway).
+
+## Publish desktop images
+
+Open [GNOME desktop images](https://github.com/define42/DevBox-Gateway-kvm/actions/workflows/gnome-images.yml),
+select **Run workflow**, choose `main` and a recipe or `all`, then run it.
+The version defaults to [images/VERSION](VERSION). A numeric `MAJOR.MINOR.PATCH`
+override applies to that run. Changing `images/VERSION` on `main` also builds all
+four images automatically.
+
+After every selected image passes its KVM boot test, the workflow verifies
+the manifests and checksums and publishes one GitHub release. The run summary
+links to the downloads. Tags include the image version, run ID and attempt
+so rebuilding a version preserves earlier downloads. The gateway package
+release stays marked **Latest**.
+
+Workflow artifacts expire after seven days. The release assets remain available
+independently. Manual builds on other branches produce artifacts only.
+Pull requests run the recipe and release script checks without publishing.
+
 ## Build and verify
 
 Use a Git checkout on x86-64 Linux with read/write access to `/dev/kvm`.
@@ -65,7 +103,7 @@ is under `.cache/images/$image/`. The [VM runner](run-vm.sh) executes the
 [Ubuntu](ubuntu/customize.sh) or [Rocky](rocky/customize.sh) customization
 and the [smoke test](smoke-test.sh) only inside temporary guests.
 
-The default version is `0.0.0`. Set the same numeric `IMAGE_VERSION=1.2.3` on
+The local default version is `0.0.0`. Set the same numeric `IMAGE_VERSION=1.2.3` on
 the build and test commands for a different version. A rebuild replaces the
 same version's files and may include new packages or an updated source image.
 For the example above, `dist/images/rocky10-gnome/` contains these files.
@@ -77,9 +115,7 @@ rocky10-gnome-v0.0.0.qcow2.manifest.json
 ```
 
 The manifest records the source URL and checksum, version, Git commit, working
-tree status and build time. The [GitHub Actions workflow](../.github/workflows/gnome-images.yml)
-checks all recipes on relevant pull requests. A manual run builds one selected
-image or all four and uploads each successful image with its checksum and manifest.
+tree status and build time.
 
 ## Connect through the gateway
 

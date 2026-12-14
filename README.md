@@ -67,9 +67,8 @@ working desktop audio stack; see [audio requirements](docs/runtime.md#audio).
 ### Install a DEB or RPM package
 
 Download the Linux amd64 `.deb` or `.rpm` and `checksums.txt` from
-[GitHub Releases](https://github.com/define42/DevBox-Gateway-kvm/releases).
-Releases contain native packages and SHA-256 checksums only; container images
-and standalone binary archives are no longer published.
+[the latest package release](https://github.com/define42/DevBox-Gateway-kvm/releases/latest).
+GNOME desktop images have [separate releases](images/README.md#download-a-desktop-image).
 
 Follow the [package installation guide](docs/packages.md) to verify and install
 one package, configure `/etc/devbox-kvm/devbox-kvm.env` for your LDAP directory,
@@ -109,6 +108,9 @@ The gateway can start with an empty image catalog; no desktop image is required
 at startup. Prepare a sample now or upload your own compatible QCOW2 image later
 through **Admin → Base Images**.
 
+For a prebuilt GNOME desktop, [download and verify a release image](images/README.md#download-a-desktop-image).
+Decompress the `.qcow2.zst` file before uploading the disk.
+
 To build a **GNOME desktop** locally, install the tools in the
 [image build guide](images/README.md) and choose a recipe.
 
@@ -132,8 +134,9 @@ Upload the tested `.qcow2` from `dist/images/$image/` under **Admin → Base Ima
 Each new VM gets its own account through cloud-init. Windows Remote Desktop
 connects through the gateway to the GNOME console.
 
-The [GNOME desktop images workflow](.github/workflows/gnome-images.yml)
-can also build and boot-test one recipe or all four on demand.
+The [GNOME desktop images workflow](https://github.com/define42/DevBox-Gateway-kvm/actions/workflows/gnome-images.yml)
+can also build and boot-test one recipe or all four on demand. Runs on
+`main` [publish the tested images](images/README.md#publish-desktop-images).
 
 For a prebuilt **Rocky Linux 9 with XFCE** sample, visit
 [DevBox-Gateway v2.4.16](https://github.com/define42/DevBox-Gateway/releases/tag/v2.4.16).
@@ -478,9 +481,9 @@ after CI passes. Versions use the commit's UTC date and time plus its short SHA,
 for example `v2026.10.11-195952-g012345abcdef`. A rerun reuses the same version.
 Pull requests and scheduled checks do not publish releases.
 
-Releases include Linux amd64 **DEB and RPM packages** and SHA-256 checksums.
-Retries preserve published releases; only a release for the current `main` head
-becomes `latest`. See [native packages](docs/packages.md) for installation and
+Package releases include Linux amd64 **DEB and RPM packages** and SHA-256 checksums.
+Retries preserve published packages. Only a package release for the current `main`
+head becomes `latest`. See [native packages](docs/packages.md) for installation and
 release behavior. Containers are built locally only and are not released.
 For development checks and VM test fixtures, follow the
 [development guide](docs/development.md). Include a reproduction or focused test
