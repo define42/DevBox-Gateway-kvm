@@ -64,6 +64,31 @@ func TestCMOSClockRegisters(t *testing.T) {
 	}
 }
 
+func TestCMOSClockUsesUTC(t *testing.T) {
+	t.Parallel()
+
+	cmos := NewCMOS(512*mib, 0)
+	cmos.now = func() time.Time {
+		return time.Date(2000, time.January, 1, 5, 15, 58, 0, time.FixedZone("UTC+05:45", 5*3600+45*60))
+	}
+
+	// In UTC it is still Friday, 1999-12-31 23:30:58. The RTC defaults to BCD.
+	for _, tc := range []struct{ register, want byte }{
+		{0x00, 0x58}, // second
+		{0x02, 0x30}, // minute
+		{0x04, 0x23}, // hour
+		{0x06, 0x06}, // weekday (Sunday is 1)
+		{0x07, 0x31}, // day
+		{0x08, 0x12}, // month
+		{0x09, 0x99}, // year
+		{0x32, 0x19}, // century
+	} {
+		if got := readCMOSRegister(t, cmos, tc.register); got != tc.want {
+			t.Errorf("RTC register %#x = %#x, want %#x", tc.register, got, tc.want)
+		}
+	}
+}
+
 func TestCMOS12HourClock(t *testing.T) {
 	t.Parallel()
 

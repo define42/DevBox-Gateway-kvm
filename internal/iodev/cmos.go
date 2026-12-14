@@ -88,7 +88,8 @@ func (c *CMOS) Read(base uint64, data []byte) error {
 	case indexOffset:
 		data[0] = c.Index
 	case dataOffset:
-		dt := c.now()
+		// Linux guests interpret the hardware clock as UTC regardless of the host time zone.
+		dt := c.now().UTC()
 		secs := dt.Second()
 		min := dt.Minute()
 		hour := dt.Hour()
