@@ -11,6 +11,8 @@ QCOW2_KEYBOARD ?= us
 QCOW2_ARGS ?=
 GATEWAY_STATE ?= ./.devbox-kvm-gateway
 GATEWAY_IMAGE ?=
+IMAGE ?= ubuntu26.04-gnome
+IMAGE_VERSION ?= 0.0.0
 GATEWAY_ARGS ?=
 LDAP_PORT ?= 1636
 GATEWAY_LDAP_LOCAL ?= 1
@@ -26,8 +28,8 @@ GATEWAY_LDAP_CA ?= ./testldap/.tls/cert.pem
 OVMF_CODE ?= internal/gateway/firmware/OVMF_CODE_4M.fd
 OVMF_VARS ?= internal/gateway/firmware/OVMF_VARS_4M.fd
 
-# Docker builds use their own Go toolchain.
-ifneq ($(filter-out gateway-docker docker docker-purego,$(or $(MAKECMDGOALS),default)),)
+# Docker builds and guest image recipes do not use the host Go toolchain.
+ifneq ($(filter-out gateway-docker docker docker-purego image image-test image-check,$(or $(MAKECMDGOALS),default)),)
 export GOPATH := $(shell $(GO) env GOPATH)
 export PATH := $(GOPATH)/bin:$(PATH)
 endif
@@ -114,6 +116,13 @@ packages:
 .PHONY: clean
 clean:
 	rm -f ./devbox-kvm ./golangci-lint *_string.go
+
+.PHONY: image image-check image-test
+image image-check image-test: export IMAGE := $(IMAGE)
+image image-check image-test: export IMAGE_VERSION := $(IMAGE_VERSION)
+image image-check image-test:
+	@test "$$IMAGE" = ubuntu26.04-gnome || { echo "Unsupported image: $$IMAGE" >&2; exit 2; }
+	@./images/ubuntu26.04-gnome/build.sh $@
 
 .PHONY: qcow2
 qcow2: generate

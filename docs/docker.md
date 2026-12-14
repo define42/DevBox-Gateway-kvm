@@ -147,7 +147,7 @@ recreation and new worker starts; see
 [administrator profiling](performance.md#optional-administrator-cpu-profiling).
 
 Managed desktops also enable RDP sound playback automatically. The container
-needs no host sound device or audio passthrough. Guests need `snd_virtio` and a
+needs no host sound device or audio passthrough. Guests need `virtio_snd` and a
 working audio stack, and clients must enable sound; see
 [audio requirements](runtime.md#audio).
 

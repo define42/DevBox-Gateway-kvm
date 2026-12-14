@@ -617,7 +617,7 @@ guest does not change that worker's audio configuration.
 
 Playback requires both:
 
-- A guest kernel with the Linux `snd_virtio` driver
+- A guest kernel with the Linux `virtio_snd` driver
   ([`CONFIG_SND_VIRTIO`](https://github.com/torvalds/linux/blob/master/sound/virtio/Kconfig))
   and a working desktop audio stack. Select the virtio sound card in the guest's
   sound settings. Images without this driver can still boot, but cannot play

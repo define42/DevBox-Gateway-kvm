@@ -294,7 +294,7 @@ performance. See the
 [runtime pacing reference](runtime.md#rdp-graphics-pacing) for details.
 
 Managed VMs enable audio playback by default: 48 kHz stereo, signed 16-bit PCM
-over RDP. The guest needs the `snd_virtio` driver and a working desktop audio
+over RDP. The guest needs the `virtio_snd` driver and a working desktop audio
 stack. The downloaded file requests sound on the client and disables microphone
 capture. Enable local sound in the client; an audio-disabled or unsupported
 client can still use graphics and input. Restart existing VMs after upgrading
@@ -367,7 +367,7 @@ also cancels an in-progress import.
 A usable template must contain an x86-64 UEFI bootloader, systemd, cloud-init,
 a graphical desktop, a display manager, and virtio disk, network, and display
 drivers, plus PS/2 keyboard and virtio-input tablet support. Audio playback also
-requires `snd_virtio` and a desktop audio stack. Upload validation checks storage
+requires `virtio_snd` and a desktop audio stack. Upload validation checks storage
 format, not whether the installed guest can boot or provision successfully.
 
 - Uploads must contain standalone QCOW2 version 2 or 3 data. The file picker

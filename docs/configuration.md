@@ -117,7 +117,7 @@ stays at 30 FPS, and client acknowledgements can reduce the H.264 rate. See
 [RDP graphics pacing](runtime.md#rdp-graphics-pacing) for the full behavior.
 
 Managed desktops enable virtio-snd playback over RDP automatically; there is no
-separate gateway audio setting. Guests need the `snd_virtio` driver and an audio
+separate gateway audio setting. Guests need the `virtio_snd` driver and an audio
 stack, and clients must enable sound. See [audio requirements](runtime.md#audio).
 
 `GATEWAY_VM_PROFILING` takes effect for newly started workers after a gateway

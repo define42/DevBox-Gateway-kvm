@@ -61,7 +61,7 @@ for its disk, network, and display. Provisioning creates the user and configures
 the system; it does not install a desktop into a server image.
 Managed UEFI guests use a PS/2 keyboard and a virtio-input absolute tablet once
 the guest driver is ready; firmware pointer input uses PS/2.
-Audio playback additionally requires the guest's `snd_virtio` driver and a
+Audio playback additionally requires the guest's `virtio_snd` driver and a
 working desktop audio stack; see [audio requirements](docs/runtime.md#audio).
 
 ### Install a DEB or RPM package
@@ -109,9 +109,23 @@ The gateway can start with an empty image catalog; no desktop image is required
 at startup. Prepare a sample now or upload your own compatible QCOW2 image later
 through **Admin → Base Images**.
 
-The sample uses **Rocky Linux 9 with XFCE**. From
-[DevBox-Gateway v2.4.16](https://github.com/define42/DevBox-Gateway/releases/tag/v2.4.16),
-download both `rocky9-xfce-v2.4.16.img.part-*` files and
+To build **Ubuntu 26.04 LTS with GNOME** locally, follow the
+[image recipe](images/ubuntu26.04-gnome/README.md) to install the image tools.
+Then run these commands from the repository root.
+
+```bash
+make image-check IMAGE=ubuntu26.04-gnome
+make image IMAGE=ubuntu26.04-gnome
+make image-test IMAGE=ubuntu26.04-gnome
+```
+
+Upload `dist/images/ubuntu26.04-gnome/ubuntu26.04-gnome-v0.0.0.qcow2` under
+**Admin → Base Images**. Each new VM gets its own account through cloud-init.
+Windows Remote Desktop connects through the gateway to the GNOME Wayland console.
+
+For a prebuilt **Rocky Linux 9 with XFCE** sample, visit
+[DevBox-Gateway v2.4.16](https://github.com/define42/DevBox-Gateway/releases/tag/v2.4.16).
+Download both `rocky9-xfce-v2.4.16.img.part-*` files and
 `rocky9-xfce-v2.4.16.img.sha256` into this directory. Reassemble and verify the
 disk before uploading it:
 
