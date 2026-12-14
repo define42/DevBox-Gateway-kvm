@@ -119,6 +119,10 @@ func performanceReportNotes() []string {
 			"Inventory and telemetry are sampled separately, so their states may briefly differ.",
 		"CPU percent is host-process CPU including guest execution and encoding: 100% is one host CPU. " +
 			"Resident bytes is worker RSS, not guest application memory or guest free memory.",
+		"vcpuStats reports rates for each virtual CPU over the measured interval. cpuPercent includes " +
+			"guest execution and host work on that vCPU thread. KVM can handle many exits without " +
+			"returning to userspace. Halt polling and waiting are measured in milliseconds per second. " +
+			"Null fields indicate missing counters or insufficient samples. Rates restart after a guest reset.",
 		"requestedEncoder is configuration; encoder is the actual active RDP backend. " +
 			"Software H.264 uses the bundled pure Go encoder. Empty means no active encoder.",
 		"FPS and payload bytes/second aggregate server sends across viewers, not displayed FPS or link capacity. " +

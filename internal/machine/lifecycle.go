@@ -78,6 +78,7 @@ func (m *Machine) Close() error {
 		var errs []error
 		errs = append(errs, m.Stop())
 		m.runWG.Wait()
+		m.closeVCPUStats()
 		// No doorbell can ring once the vCPUs are joined. Closing the
 		// ioeventfds ends their forwarders, which deviceWG joins below.
 		if m.doorbells != nil {

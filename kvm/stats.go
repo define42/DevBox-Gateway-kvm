@@ -1,0 +1,174 @@
+package kvm
+
+import (
+	"bytes"
+	"encoding/binary"
+	"os"
+	"sync"
+	"syscall"
+)
+
+const (
+	kvmGetStatsFD   = 0xce
+	statsHeaderSize = 24
+	statsDescSize   = 16 // struct kvm_stats_desc before the variable-length name
+	maxStatsBlock   = 64 << 10
+)
+
+// VCPUStats holds cumulative counters from one KVM vCPU. A nil counter is
+// unavailable on this kernel. Exits includes exits handled entirely in KVM.
+type VCPUStats struct {
+	Exits, IOExits, MMIOExits                     *uint64
+	IRQExits, IRQInjections, HaltExits            *uint64
+	HaltPollSuccessNS, HaltPollFailNS, HaltWaitNS *uint64
+	HaltAttemptedPoll, HaltSuccessfulPoll         *uint64
+}
+
+// VCPUStatsReader owns a KVM_GET_STATS_FD descriptor, independent of the
+// vCPU file descriptor. The caller must Close it to release the VM reference.
+type VCPUStatsReader struct {
+	mu      sync.Mutex
+	file    *os.File
+	base    int64
+	offsets map[string]int
+	data    []byte
+}
+
+// OpenVCPUStats discovers the immutable layout once. Older kernels may not
+// support this ioctl or may expose only a subset of the counters.
+func OpenVCPUStats(vcpuFD uintptr) (*VCPUStatsReader, error) {
+	fd, err := Ioctl(vcpuFD, IIO(kvmGetStatsFD), 0)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(fd, "kvm-vcpu-stats")
+	reader, err := newVCPUStatsReader(file)
+	if err != nil {
+		_ = file.Close()
+
+		return nil, err
+	}
+
+	return reader, nil
+}
+
+func newVCPUStatsReader(file *os.File) (*VCPUStatsReader, error) {
+	var header [statsHeaderSize]byte
+	if _, err := file.ReadAt(header[:], 0); err != nil {
+		return nil, err
+	}
+	order := binary.NativeEndian
+	nameSize := int64(order.Uint32(header[4:]))
+	count := int64(order.Uint32(header[8:]))
+	stride := statsDescSize + nameSize
+	if order.Uint32(header[:]) != 0 || nameSize == 0 || count == 0 || count > maxStatsBlock/stride {
+		return nil, syscall.EINVAL
+	}
+	id := int64(order.Uint32(header[12:]))
+	desc := int64(order.Uint32(header[16:]))
+	base := int64(order.Uint32(header[20:]))
+	descriptors := make([]byte, count*stride)
+	if _, err := file.ReadAt(descriptors, desc); err != nil {
+		return nil, err
+	}
+
+	offsets := make(map[string]int)
+	var length int64
+	for len(descriptors) > 0 {
+		d := descriptors[:stride]
+		descriptors = descriptors[stride:]
+		end := bytes.IndexByte(d[statsDescSize:], 0)
+		if end <= 0 {
+			return nil, syscall.EINVAL
+		}
+		name := string(d[statsDescSize : statsDescSize+end])
+		if !supportedVCPUStat(name, order.Uint32(d), int16(order.Uint16(d[4:])), order.Uint16(d[6:])) {
+			continue
+		}
+		offset := int64(order.Uint32(d[8:]))
+		if _, duplicate := offsets[name]; duplicate || offset%8 != 0 || offset > maxStatsBlock-8 {
+			return nil, syscall.EINVAL
+		}
+		offsets[name] = int(offset)
+		length = max(length, offset+8)
+	}
+	if length == 0 {
+		return nil, syscall.ENOTSUP
+	}
+
+	// All blocks are aligned and disjoint, but KVM allows gaps and any
+	// ordering after the header. Check just the data prefix we will read.
+	blocks := [...]struct{ start, size int64 }{{id, nameSize}, {desc, count * stride}, {base, length}}
+	for i, b := range blocks {
+		if b.start < statsHeaderSize || b.start%8 != 0 {
+			return nil, syscall.EINVAL
+		}
+		for _, other := range blocks[:i] {
+			if b.start < other.start+other.size && other.start < b.start+b.size {
+				return nil, syscall.EINVAL
+			}
+		}
+	}
+
+	return &VCPUStatsReader{file: file, base: base, offsets: offsets, data: make([]byte, length)}, nil
+}
+
+// Accept cumulative scalars only, with the expected unit and base-10 scale.
+func supportedVCPUStat(name string, flags uint32, exponent int16, size uint16) bool {
+	if size != 1 {
+		return false
+	}
+	switch name {
+	case "exits", "io_exits", "mmio_exits", "irq_exits", "irq_injections",
+		"halt_exits", "halt_attempted_poll", "halt_successful_poll":
+		return flags == 0 && exponent == 0
+	case "halt_poll_success_ns", "halt_poll_fail_ns", "halt_wait_ns":
+		const unitSeconds = 2 << 4
+
+		return flags == unitSeconds && exponent == -9
+	}
+
+	return false
+}
+
+// Read samples the data block in one positional read. Returned counters are
+// independent of the reusable buffer and remain valid across reads and Close.
+func (r *VCPUStatsReader) Read() (VCPUStats, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.file == nil {
+		return VCPUStats{}, os.ErrClosed
+	}
+	if _, err := r.file.ReadAt(r.data, r.base); err != nil {
+		return VCPUStats{}, err
+	}
+	value := func(name string) *uint64 {
+		offset, ok := r.offsets[name]
+		if !ok {
+			return nil
+		}
+
+		return new(binary.NativeEndian.Uint64(r.data[offset:]))
+	}
+
+	return VCPUStats{
+		Exits: value("exits"), IOExits: value("io_exits"), MMIOExits: value("mmio_exits"),
+		IRQExits: value("irq_exits"), IRQInjections: value("irq_injections"), HaltExits: value("halt_exits"),
+		HaltPollSuccessNS: value("halt_poll_success_ns"), HaltPollFailNS: value("halt_poll_fail_ns"),
+		HaltWaitNS: value("halt_wait_ns"), HaltAttemptedPoll: value("halt_attempted_poll"),
+		HaltSuccessfulPoll: value("halt_successful_poll"),
+	}, nil
+}
+
+// Close waits for in-flight reads and releases the statistics descriptor.
+func (r *VCPUStatsReader) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.file == nil {
+		return nil
+	}
+	err := r.file.Close()
+	r.file = nil
+
+	return err
+}

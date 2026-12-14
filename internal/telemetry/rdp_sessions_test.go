@@ -14,6 +14,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/define42/DevBox-Gateway-kvm/internal/ebda"
 )
 
 type rdpTimeoutError struct{}
@@ -410,6 +412,17 @@ func TestRDPSessionHeartbeatAndWorstCasePacket(t *testing.T) {
 			Stage:     "dynamic_channels", Outcome: "failed", Error: "protocol_or_internal_error", Reason: "dvc_caps_version",
 			DurationMs: float64(math.MaxInt64) / float64(time.Millisecond),
 		})
+	}
+	maxCounter := new(uint64(math.MaxInt64))
+	worst.VCPUStats = &VCPUSnapshot{Generation: math.MaxUint64, CPUs: make([]VCPUCounters, ebda.MaxVCPUs)}
+	for i := range worst.VCPUStats.CPUs {
+		worst.VCPUStats.CPUs[i] = VCPUCounters{
+			CPUTimeNS: maxCounter, UserspaceReturns: maxCounter, Exits: maxCounter,
+			IOExits: maxCounter, MMIOExits: maxCounter, IRQExits: maxCounter,
+			IRQInjections: maxCounter, HaltExits: maxCounter, HaltPollSuccessNS: maxCounter,
+			HaltPollFailNS: maxCounter, HaltWaitNS: maxCounter,
+			HaltAttemptedPoll: maxCounter, HaltSuccessfulPoll: maxCounter,
+		}
 	}
 	if err := worst.Validate(); err != nil {
 		t.Fatalf("worst-case snapshot invalid: %v", err)

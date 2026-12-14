@@ -32,6 +32,10 @@ would be insufficient. See the [kernel Landlock documentation](https://docs.kern
 
 Telemetry uses a connected Unix sequenced-packet socketpair, which preserves
 message boundaries and cannot be redirected like a datagram socket.
+The 32 KiB packet limit accommodates counters for up to 64 vCPUs. The worker
+reads KVM statistics from descriptors opened on its own vCPUs and samples
+thread CPU clocks without accessing `/proc/self/task`. Only virtual CPU
+indices and measurements reach the dashboard. Host thread IDs stay private.
 
 After inherited control sockets and optional profiling are initialized, a
 process-wide seccomp filter is synchronized across all threads before VM setup.

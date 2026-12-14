@@ -14,6 +14,7 @@ import (
 
 	"github.com/define42/DevBox-Gateway-kvm/internal/disk"
 	"github.com/define42/DevBox-Gateway-kvm/internal/profiling"
+	"github.com/define42/DevBox-Gateway-kvm/internal/telemetry"
 	"github.com/define42/DevBox-Gateway-kvm/internal/vmm"
 )
 
@@ -102,9 +103,11 @@ func TestConfinedKVMHelper(t *testing.T) {
 	}
 	// Reopening firmware, vars, disk and KVM after teardown exercises the reset
 	// lifecycle; the same sandbox remains active throughout both instances.
-	for range 2 {
+	collector := telemetry.New()
+	for generation := uint64(1); generation <= 2; generation++ {
 		vm := vmm.New(vmm.Config{
-			Dev: "/dev/kvm", NCPUs: 2, MemSize: 256 << 20, DiskSizeBytes: confinedKVMDiskSize,
+			Telemetry: collector,
+			Dev:       "/dev/kvm", NCPUs: 2, MemSize: 256 << 20, DiskSizeBytes: confinedKVMDiskSize,
 			UEFI: paths[3], UEFIVars: paths[1], Disk: paths[0], Network: "user-isolated",
 		})
 		if err := vm.Init(); err != nil {
@@ -113,6 +116,11 @@ func TestConfinedKVMHelper(t *testing.T) {
 		if err := vm.Setup(); err != nil {
 			vm.Close()
 			t.Fatalf("VM setup: %v", err)
+		}
+		stats := collector.Snapshot().VCPUStats
+		if stats == nil || len(stats.CPUs) != 2 || stats.Generation != generation {
+			vm.Close()
+			t.Fatalf("vCPU telemetry after setup %d: %+v", generation, stats)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 		err := vm.BootContext(ctx)
@@ -123,6 +131,9 @@ func TestConfinedKVMHelper(t *testing.T) {
 		}
 		if err := vm.Close(); err != nil {
 			t.Fatalf("VM close: %v", err)
+		}
+		if collector.Snapshot().VCPUStats != nil {
+			t.Fatal("vCPU telemetry still attached after VM close")
 		}
 	}
 	fmt.Println("two confined KVM lifecycles completed")

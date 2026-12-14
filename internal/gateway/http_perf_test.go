@@ -145,6 +145,10 @@ func TestPerfSchemaPrivacyAndDownload(t *testing.T) {
 			want := VMPerformance{
 				State: "live", SampledAt: &sampledAt, SampleIntervalSeconds: &interval,
 				CPUPercent: &cpu, ResidentBytes: &resident, GuestMemoryBytes: 4 << 30, VCPUs: 2,
+				VCPUStats: []VCPUPerformance{
+					{ID: 0, CPUPercent: new(77.5), ExitsPerSecond: new(1234.0)},
+					{ID: 1, CPUPercent: new(20.0), UserspaceReturnsPerSecond: new(0.0)},
+				},
 				RequestedEncoder: "software", RDPProfile: "smooth", Connections: 2, Encoder: "software",
 				FramesSent: 100, FramesPerSecond: &fps, PayloadBytes: 4096, PayloadBytesPerSecond: &payloadRate,
 				EncodeMs: &encode, WriteMs: &write, ACKMs: &ack,
@@ -180,9 +184,17 @@ func TestPerfSchemaPrivacyAndDownload(t *testing.T) {
 			}
 			entry := checkPerfJSONKeys(t, entries[0], "id", "state", "performance")
 			performance := checkPerfJSONKeys(t, entry["performance"], "state", "sampledAt", "sampleIntervalSeconds",
-				"cpuPercent", "residentBytes", "guestMemoryBytes", "vcpus", "requestedEncoder", "rdpProfile",
+				"cpuPercent", "residentBytes", "guestMemoryBytes", "vcpus", "vcpuStats", "requestedEncoder", "rdpProfile",
 				"connections", "encoder", "framesSent", "framesPerSecond", "payloadBytes", "payloadBytesPerSecond",
 				"encodeMs", "writeMs", "ackMs", "pipeline", "network")
+			var cpus []json.RawMessage
+			if err := json.Unmarshal(performance["vcpuStats"], &cpus); err != nil || len(cpus) != 2 {
+				t.Fatalf("unexpected vCPU statistics: %v, %v", cpus, err)
+			}
+			checkPerfJSONKeys(t, cpus[0], "id", "cpuPercent", "exitsPerSecond", "userspaceReturnsPerSecond",
+				"ioExitsPerSecond", "mmioExitsPerSecond", "irqExitsPerSecond", "irqInjectionsPerSecond",
+				"haltExitsPerSecond", "haltPollMsPerSecond", "haltPollFailMsPerSecond", "haltWaitMsPerSecond",
+				"haltPollSuccessPercent")
 			checkPerfJSONKeys(t, performance["network"], "sentBytes", "receivedBytes", "sentMbps", "receivedMbps")
 			checkPerfJSONKeys(t, performance["pipeline"], "transferMs", "transferBytesPerSecond",
 				"flushMs", "flushesPerSecond", "flushedPixelsPerSecond", "fullRefreshesPerSecond",

@@ -180,6 +180,7 @@ func (v *VMM) Init() (initErr error) {
 		log.Print("Audio: virtio-snd playback (48 kHz) through RDP (44.1 kHz, stereo PCM16)")
 	}
 
+	m.EnableVCPUTelemetry(v.Telemetry)
 	v.Machine = m
 
 	return nil

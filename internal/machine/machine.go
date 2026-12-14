@@ -147,6 +147,8 @@ type Machine struct {
 	kvmFd, vmFd    uintptr
 	kvmFile        *os.File
 	vcpuFds        []uintptr
+	vcpuStats      []vcpuMonitor
+	detachVCPUs    func()
 	mem            []byte
 	memMapping     []byte // Original allocation, including guest RAM alignment padding.
 	runs           []*kvm.RunData
@@ -888,6 +890,10 @@ func (m *Machine) runOnce(cpu int, fd uintptr) (bool, error) {
 		return false, ErrMachineStopped
 	}
 	err := kvm.Run(fd)
+	if m.vcpuStats != nil {
+		// Count every return to userspace, including interrupted calls.
+		m.vcpuStats[cpu].returns.Add(1)
+	}
 	if atomic.LoadUint32(&m.stopped) != 0 {
 		return false, ErrMachineStopped
 	}

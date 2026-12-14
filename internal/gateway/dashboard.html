@@ -168,6 +168,35 @@
             <p class="small text-body-secondary mb-3" id="performance-description">Read-only measurements for this DevBox. Updates every five seconds while this panel is open and the page is visible.</p>
             <div class="d-flex flex-wrap align-items-center gap-2 mb-2"><span class="badge text-bg-secondary" id="performance-status" role="status" aria-live="polite" aria-atomic="true">Loading</span><span class="small text-body-secondary">Last sample: <span id="performance-sampled-at">Not sampled</span></span></div>
             <p class="small text-body-secondary mb-3" id="performance-message">Waiting for a performance sample.</p>
+            <section class="mb-3" aria-labelledby="performance-vcpu-title">
+              <h3 class="h6 mb-2" id="performance-vcpu-title">Virtual CPUs</h3>
+              <p class="small text-body-secondary mb-0" id="performance-vcpu-note">Not sampled</p>
+              <div id="performance-vcpu-tables" hidden>
+                <div class="table-responsive gateway-vcpu-table" role="region" aria-label="Virtual CPU measurements" tabindex="0">
+                  <table class="table table-sm table-hover text-end small mb-0" aria-labelledby="performance-vcpu-title">
+                    <thead><tr>
+                      <th scope="col">vCPU</th><th scope="col">CPU</th><th scope="col">KVM exits/s</th><th scope="col">Returns/s</th>
+                      <th scope="col">IRQs injected/s</th><th scope="col">Halts/s</th><th scope="col">Poll ms/s</th>
+                    </tr></thead>
+                    <tbody id="performance-vcpu-rows"></tbody>
+                  </table>
+                </div>
+                <p class="small text-body-secondary my-2">CPU includes guest execution on each vCPU thread. Returns count trips back to userspace, including interruptions. A dash means no measurement is available.</p>
+                <details>
+                  <summary class="small" id="performance-vcpu-breakdown" tabindex="0">Exit and halt details</summary>
+                  <div class="table-responsive gateway-vcpu-table my-2" role="region" aria-label="Virtual CPU exit and halt measurements" tabindex="0">
+                    <table class="table table-sm table-hover text-end small mb-0" aria-labelledby="performance-vcpu-breakdown">
+                      <thead><tr>
+                        <th scope="col">vCPU</th><th scope="col">I/O exits/s</th><th scope="col">MMIO exits/s</th><th scope="col">IRQ exits/s</th>
+                        <th scope="col">Poll success</th><th scope="col">Failed poll ms/s</th><th scope="col">Halt wait ms/s</th>
+                      </tr></thead>
+                      <tbody id="performance-vcpu-details"></tbody>
+                    </table>
+                  </div>
+                  <p class="small text-body-secondary mb-0">After a halt, KVM may briefly poll for a wake-up before sleeping. Failed poll time is part of total polling time. Halt wait measures time asleep.</p>
+                </details>
+              </div>
+            </section>
             <dl class="performance-grid mb-3" id="performance-metrics" aria-busy="false">
               <div class="performance-metric"><dt>VM process CPU</dt><dd id="performance-cpu">Not sampled</dd><dd class="performance-hint">100% is one host CPU core; values can exceed 100%.</dd></div>
               <div class="performance-metric"><dt>Host resident memory</dt><dd id="performance-resident">Not sampled</dd><dd class="performance-hint">Memory resident in the host process, not guest free RAM.</dd></div>

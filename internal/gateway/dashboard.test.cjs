@@ -12,10 +12,23 @@ function fixture() {
     "subtitle", "status", "message", "sampled-at", "metrics", "cpu", "resident", "guest-memory",
     "connections", "encoder", "frames", "fps", "encode", "write", "ack",
     "rdp-download", "rdp-upload", "data-sent", "data-received",
+    "vcpu-note", "vcpu-tables", "vcpu-rows", "vcpu-details",
   ].map((name) => [name, {
     textContent: "", className: "", attributes: {},
     setAttribute(key, value) { this.attributes[key] = value; },
   }]));
+  for (const name of ["vcpu-rows", "vcpu-details"]) {
+    Object.assign(nodes[name], {
+      rows: [],
+      ownerDocument: { createElement: (tag) => ({ tag }) },
+      replaceChildren() { this.rows = []; },
+      insertRow() {
+        const row = { cells: [], append(cell) { this.cells.push(cell); }, insertCell() { this.cells.push({}); } };
+        this.rows.push(row);
+        return row;
+      },
+    });
+  }
   const requests = [];
   const timers = new Map();
   let visible = true;
@@ -75,6 +88,76 @@ test("performance is opt-in, encodes only the selected VM, and distinguishes zer
   assert.equal(f.timers.size, 1);
   assert.equal([...f.timers.values()][0].delay, 5000);
   f.panel.close();
+});
+
+test("vCPU rates distinguish CPU time, KVM exits and returns, preserving zero and missing counters", async () => {
+  const f = fixture();
+  const rows = f.nodes["vcpu-rows"];
+  const details = f.nodes["vcpu-details"];
+  const cpu = {
+    id: 0, cpuPercent: 81.5, exitsPerSecond: 5132, userspaceReturnsPerSecond: 0.02,
+    irqInjectionsPerSecond: 1200, haltExitsPerSecond: 36.2, haltPollMsPerSecond: 3,
+    ioExitsPerSecond: 0, mmioExitsPerSecond: 1, irqExitsPerSecond: 22,
+    haltPollSuccessPercent: 31, haltPollFailMsPerSecond: 2, haltWaitMsPerSecond: 145,
+  };
+  f.panel.open(row());
+  reply(f.requests[0], sample({ vcpus: 2, vcpuStats: [cpu, { id: 1, cpuPercent: 0, exitsPerSecond: null }] }));
+  await settled();
+  assert.equal(f.nodes["vcpu-tables"].hidden, false);
+  assert.equal(f.nodes["vcpu-note"].hidden, true);
+  assert.equal(rows.rows.length, 2);
+  assert.equal(rows.rows[0].cells[0].scope, "row");
+  assert.deepEqual(rows.rows[0].cells.map(c => c.textContent), ["0", "81.5%", "5,132", "<0.1", "1,200", "36.2", "3"]);
+  assert.deepEqual(details.rows[0].cells.map(c => c.textContent), ["0", "0", "1", "22", "31%", "2", "145"]);
+  assert.deepEqual(rows.rows[1].cells.map(c => c.textContent), ["1", "0%", "—", "—", "—", "—", "—"]);
+  f.tick();
+  reply(f.requests[1], sample({ vcpus: 2, vcpuStats: [{ id: 0 }, { id: 1, userspaceReturnsPerSecond: 0 }] }));
+  await settled();
+  assert.equal(rows.rows[0].cells[1].textContent, "—");
+  assert.equal(rows.rows[1].cells[3].textContent, "0");
+  assert.equal(details.rows[0].cells[4].textContent, "—");
+  f.panel.close();
+  assert.equal(rows.rows.length, 0);
+  assert.equal(details.rows.length, 0);
+});
+
+test("unavailable vCPU statistics and stale samples clear the per-CPU tables", async () => {
+  for (const overrides of [{}, { vcpuStats: null }, { state: "stale", vcpuStats: [{ id: 0, cpuPercent: 75 }] }]) {
+    const f = fixture();
+    f.panel.open(row());
+    reply(f.requests[0], sample({ vcpuStats: Array.from({ length: 64 }, (_, id) => ({ id, cpuPercent: id })) }));
+    await settled();
+    assert.equal(f.nodes["vcpu-rows"].rows.length, 64);
+    f.tick();
+    reply(f.requests[1], sample(overrides));
+    await settled();
+    assert.equal(f.nodes["vcpu-tables"].hidden, true);
+    assert.equal(f.nodes["vcpu-rows"].rows.length, 0);
+    assert.equal(f.nodes["vcpu-details"].rows.length, 0);
+    assert.equal(f.nodes["vcpu-note"].textContent, "Unavailable");
+    assert.equal(f.nodes.cpu.textContent, overrides.state === "stale" ? "Unavailable" : "185.5%");
+    f.panel.close();
+  }
+});
+
+test("vCPU tables reject invalid, duplicate, mismatched and oversized rows", async () => {
+  for (const overrides of [
+    { vcpuStats: {} }, { vcpuStats: [] }, { vcpuStats: [null] },
+    { vcpuStats: [{ id: "0" }] }, { vcpuStats: [{ id: 1 }] }, { vcpuStats: [{ id: 0 }, { id: 0 }] },
+    { vcpus: 2, vcpuStats: [{ id: 0 }] },
+    { vcpuStats: [{ id: 0, haltPollSuccessPercent: 101 }] }, { vcpuStats: [{ id: 0, exitsPerSecond: "<img>" }] },
+    { vcpuStats: [{ id: 0, cpuPercent: Infinity }] }, { vcpuStats: [{ id: 0, irqExitsPerSecond: -1 }] },
+    { vcpuStats: Array.from({ length: 65 }, (_, id) => ({ id })) },
+  ]) {
+    const f = fixture();
+    f.panel.open(row());
+    reply(f.requests[0], sample(overrides));
+    await settled();
+    assert.equal(f.nodes.status.textContent, "Unavailable");
+    assert.equal(f.nodes["vcpu-rows"].rows.length, 0);
+    assert.equal(f.timers.size, 1);
+    f.panel.close();
+  }
 });
 
 test("RDP traffic labels map VM send to download and receive to upload, with binary data totals", async () => {

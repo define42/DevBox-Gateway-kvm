@@ -3,8 +3,36 @@
 .gateway-remove-menu > summary { list-style: none; }
 .gateway-remove-menu > summary::-webkit-details-marker { display: none; }
 #vm-list td:first-child { overflow-wrap: anywhere; }
+#dashboard-main .dashboard-actions { max-width: 100%; }
 .gateway-modal-open { overflow: hidden; }
 .gateway-vm-name { overflow-wrap: anywhere; }
+.gateway-vcpu-table {
+  max-height: 16rem;
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--gateway-border);
+  border-radius: 0.5rem;
+}
+.gateway-vcpu-table .table > :not(caption) > * > * {
+  padding: 0.4rem 0.65rem;
+  white-space: nowrap;
+}
+.gateway-vcpu-table th {
+  position: sticky;
+  font-weight: 600;
+}
+.gateway-vcpu-table thead th {
+  top: 0;
+  z-index: 1;
+  color: var(--gateway-fg-muted);
+  background-color: var(--gateway-canvas-subtle);
+}
+.gateway-vcpu-table th:first-child {
+  left: 0;
+  text-align: left;
+}
+.gateway-vcpu-table thead th:first-child { z-index: 2; }
+.gateway-vcpu-table tbody tr:last-child > * { border-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

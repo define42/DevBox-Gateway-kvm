@@ -64,6 +64,7 @@ backend errors fail the request instead of returning a misleading partial report
 | --- | --- |
 | `state`, `sampledAt` | Telemetry availability and timestamp. Only `live` represents fresh running-worker data; `stale` retains old values, not current measurements. |
 | `vcpus`, `guestMemoryBytes` | Configured VM resources, not utilization. |
+| `vcpuStats` | Per-vCPU utilization, KVM exits, userspace returns, interrupts and halt activity. See [Virtual CPUs](#virtual-cpus). |
 | `requestedEncoder` | Worker graphics configuration: `software` normally, or `bitmap` when bitmap-only compatibility diagnosis is enabled. This is not the currently active client path; see `encoder`. |
 | `rdpProfile` | Fixed compatibility label `smooth`. [H.264 pacing](runtime.md#rdp-graphics-pacing) can raise the 30 FPS ceiling to 60 FPS during left-button dragging or sustained screen motion. The label stays the same as the rate changes. |
 | `encoder`, `connections` | Active RDP backend and viewer count. `software` is the bundled pure Go H.264 encoder, `bitmap` is the bitmap path, `mixed` means viewers use different backends. An empty encoder means no active encoder. |
@@ -89,6 +90,42 @@ RDP totals persist across reconnects and reset when the VM process restarts.
 There is no persistent traffic history. The Performance panel displays rates in
 Mbps and formats byte totals using IEC units (B, KiB, MiB, GiB, TiB); JSON totals
 remain byte counts. The initial sample provides totals while both rates are null.
+
+### Virtual CPUs
+
+Open **Performance → Virtual CPUs** to compare the work done by each vCPU.
+For example, if one row stays near 100% while the others are mostly idle,
+check for a guest task that runs on a single thread. If the VM process is busy
+while all vCPU rows are low, check the graphics pipeline and other worker
+threads.
+
+Both `GET /vms/{id}/performance` and the `/perf` download include `vcpuStats`.
+Rows are ordered by zero-based virtual CPU `id`. Each rate uses the elapsed
+time between two worker samples, normally five seconds. Allow about ten seconds
+after startup for the first rates. A VM reset starts a new baseline. Missing
+or decreasing counters produce `null` for the affected measurements, shown as a
+dash in the panel. The entire array is `null` when no vCPU sample is available,
+including on older workers.
+
+| Field in each row | Meaning |
+| --- | --- |
+| `cpuPercent` | CPU time used by the vCPU thread, including guest execution and host work on that thread. 100% equals one host logical CPU. |
+| `exitsPerSecond` | KVM exits, including those handled entirely in the kernel. |
+| `userspaceReturnsPerSecond` | Returns from `KVM_RUN` to the worker, including interrupted calls. The two counts can differ in either direction. |
+| `ioExitsPerSecond`, `mmioExitsPerSecond` | Port I/O and memory-mapped I/O exits. |
+| `irqExitsPerSecond`, `irqInjectionsPerSecond` | Interrupt-related exits and interrupts injected into the guest, respectively. |
+| `haltExitsPerSecond` | Exits caused by the guest halting the vCPU. |
+| `haltPollMsPerSecond`, `haltPollFailMsPerSecond` | Milliseconds per second spent polling after a halt, with unsuccessful polling shown separately as a subset. |
+| `haltPollSuccessPercent` | Percentage of attempted polls that succeeded. Null when there were no attempts. |
+| `haltWaitMsPerSecond` | Milliseconds per second of completed halt waits. A wait spanning samples can produce more than 1,000 ms/s when the vCPU wakes up. This measures neither CPU use nor scheduler contention. |
+
+The worker discovers counters with
+[`KVM_GET_STATS_FD`](https://docs.kernel.org/virt/kvm/api.html#kvm-get-stats-fd)
+once per vCPU and samples them on the existing telemetry interval. Kernel
+support varies. CPU time and userspace returns are collected independently
+and remain available when KVM statistics are unavailable. See the kernel's
+[halt polling guide](https://docs.kernel.org/virt/kvm/halt-polling.html)
+for how polling trades host CPU time for wakeup latency.
 
 ### Graphics pipeline
 

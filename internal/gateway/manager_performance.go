@@ -30,6 +30,7 @@ type VMPerformance struct {
 	ResidentBytes         *uint64                     `json:"residentBytes"`
 	GuestMemoryBytes      uint64                      `json:"guestMemoryBytes"`
 	VCPUs                 int                         `json:"vcpus"`
+	VCPUStats             []VCPUPerformance           `json:"vcpuStats"`
 	RequestedEncoder      string                      `json:"requestedEncoder"`
 	RDPProfile            string                      `json:"rdpProfile"`
 	Connections           uint32                      `json:"connections"`
@@ -91,6 +92,11 @@ func (m *Manager) Performance(ctx context.Context, owner, id string) (VMPerforma
 	}
 	result.GuestMemoryBytes = uint64(m.config.MemoryMiB) << 20
 	result.VCPUs = m.config.CPUs
+	if len(result.VCPUStats) != result.VCPUs {
+		// The manager owns the CPU count. An inconsistent optional sample
+		// must not mislabel vCPUs or hide unrelated worker measurements.
+		result.VCPUStats = nil
+	}
 	// Retain the read-only API fields for clients that display the graphics policy.
 	result.RequestedEncoder = "software"
 	if m.config.RDPBitmapOnly {
@@ -241,6 +247,7 @@ func (p *processPerformance) snapshot(now time.Time) VMPerformance {
 		State: "live", SampledAt: &received, Connections: current.Connections,
 		Encoder: current.Encoder, FramesSent: current.FramesSent, PayloadBytes: current.PayloadBytes,
 		Pipeline: pipelinePerformance(previous, current), Network: networkPerformance(previous, current),
+		VCPUStats:   vcpuPerformance(previous, current),
 		RDPSessions: cloneRDPSessionEvents(current.RDPSessions),
 	}
 	if now.Sub(received) > performanceStaleAfter {

@@ -10,6 +10,11 @@
     schedule = setTimeout, unschedule = clearTimeout }) {
     const networkMetrics = ["rdp-download", "rdp-upload", "data-sent", "data-received"];
     const metrics = ["cpu", "resident", "guest-memory", "connections", "encoder", "frames", "fps", "encode", "write", "ack", ...networkMetrics];
+    const vcpuColumns = {
+      "vcpu-rows": ["cpuPercent", "exitsPerSecond", "userspaceReturnsPerSecond", "irqInjectionsPerSecond", "haltExitsPerSecond", "haltPollMsPerSecond"],
+      "vcpu-details": ["ioExitsPerSecond", "mmioExitsPerSecond", "irqExitsPerSecond", "haltPollSuccessPercent", "haltPollFailMsPerSecond", "haltWaitMsPerSecond"],
+    };
+    const vcpuFields = Object.values(vcpuColumns).flat();
     const statuses = {
       stopped: ["Stopped", "secondary", "This DevBox is stopped. Runtime measurements are unavailable."],
       starting: ["Starting", "secondary", "Waiting for the new VM process to produce a sample."],
@@ -37,6 +42,7 @@
 
     function clear(label = "Loading", message = "Waiting for a performance sample.") {
       for (const name of metrics) text(name, "Not sampled");
+      renderVCPUs(null, "Not sampled");
       text("sampled-at", "Not sampled");
       status(label, "secondary", message);
     }
@@ -62,6 +68,22 @@
         if (sample[name] !== null && !finite(sample[name])) throw new Error("Invalid performance measurement");
       }
       if (sample.residentBytes !== null && !count(sample.residentBytes)) throw new Error("Invalid resident memory");
+      if (sample.vcpuStats != null) {
+        const stats = sample.vcpuStats;
+        if (!Array.isArray(stats) || stats.length < 1 || stats.length > 64 ||
+          (sample.vcpus !== undefined && sample.vcpus !== stats.length)) {
+          throw new Error("Invalid vCPU count");
+        }
+        for (const [id, cpu] of stats.entries()) {
+          if (!cpu || cpu.id !== id) throw new Error("Invalid vCPU index");
+          for (const field of vcpuFields) {
+            const value = cpu[field];
+            if (value != null && (!finite(value) || (field.endsWith("Percent") && value > 100))) {
+              throw new Error("Invalid vCPU measurement");
+            }
+          }
+        }
+      }
       if (sample.network !== undefined && sample.network !== null) {
         const network = sample.network;
         if (typeof network !== "object" || Array.isArray(network) ||
@@ -75,6 +97,35 @@
     }
 
     function format(value, unit = "") { return value === null ? "Not sampled" : number.format(value) + unit; }
+
+    function renderVCPUs(stats, note = "Unavailable") {
+      nodes["vcpu-tables"].hidden = !stats;
+      nodes["vcpu-note"].hidden = Boolean(stats);
+      text("vcpu-note", note);
+      for (const [name, columns] of Object.entries(vcpuColumns)) {
+        const body = nodes[name];
+        if (!stats || body.rows.length !== stats.length) body.replaceChildren();
+        if (!stats) continue;
+        for (const cpu of stats) {
+          let row = body.rows[cpu.id];
+          if (!row) {
+            row = body.insertRow();
+            const header = body.ownerDocument.createElement("th");
+            header.scope = "row";
+            header.textContent = String(cpu.id);
+            row.append(header);
+            columns.forEach(() => row.insertCell());
+          }
+          columns.forEach((field, i) => {
+            const value = cpu[field];
+            const unit = field.endsWith("Percent") ? "%" : "";
+            const label = value == null ? "—" : value > 0 && value < 0.1 ? "<" + format(0.1, unit) : format(value, unit);
+            const cell = row.cells[i + 1];
+            if (cell.textContent !== label) cell.textContent = label;
+          });
+        }
+      }
+    }
 
     function bytes(value) {
       if (value === null) return "Not sampled";
@@ -102,6 +153,7 @@
       status(...statuses[sample.state]);
       text("sampled-at", sample.sampledAt === null ? "Not sampled" : new Date(sample.sampledAt).toLocaleString());
       text("guest-memory", bytes(sample.guestMemoryBytes));
+      renderVCPUs(sample.state === "live" ? sample.vcpuStats : null);
       if (sample.state !== "live") {
         for (const name of metrics) if (name !== "guest-memory") text(name, "Unavailable");
         return;
@@ -222,6 +274,7 @@
     "subtitle", "status", "message", "sampled-at", "metrics", "cpu", "resident", "guest-memory",
     "connections", "encoder", "frames", "fps", "encode", "write", "ack",
     "rdp-download", "rdp-upload", "data-sent", "data-received",
+    "vcpu-note", "vcpu-tables", "vcpu-rows", "vcpu-details",
   ].map((name) => [name, document.getElementById("performance-" + name)]));
   const vmPerformance = createPerformancePanel({
     nodes: performanceNodes, fetchSample: (...args) => fetch(...args), sessionExpired,

@@ -151,6 +151,12 @@ It uses measurements from the host-side VM process; no guest agent, QCOW2 image
 change, or RDP client extension is needed. The panel is in the web dashboard,
 not overlaid on the native RDP session.
 
+Under **Virtual CPUs**, compare CPU use, KVM exits and returns to userspace
+across vCPUs. Expand **Exit and halt details** for I/O, interrupts and halt
+polling. Allow two samples for rates to appear. A dash means the measurement
+is unavailable. See [Virtual CPUs](performance.md#virtual-cpus) for the
+counter definitions and the corresponding `vcpuStats` JSON fields.
+
 | Measurement | Meaning |
 | --- | --- |
 | VM process CPU | CPU time used by the VM process, including vCPU and encoding work. 100% means one host CPU core; values can exceed 100%. |
