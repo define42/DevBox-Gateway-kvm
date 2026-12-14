@@ -109,19 +109,31 @@ The gateway can start with an empty image catalog; no desktop image is required
 at startup. Prepare a sample now or upload your own compatible QCOW2 image later
 through **Admin → Base Images**.
 
-To build **Ubuntu 26.04 LTS with GNOME** locally, follow the
-[image recipe](images/ubuntu26.04-gnome/README.md) to install the image tools.
-Then run these commands from the repository root.
+To build a **GNOME desktop** locally, install the tools in the
+[image build guide](images/README.md) and choose a recipe.
+
+| Guest | `IMAGE` |
+| --- | --- |
+| Ubuntu 26.04 LTS (default) | `ubuntu26.04-gnome` |
+| Ubuntu 26.10 | `ubuntu26.10-gnome` |
+| Rocky Linux 9 | `rocky9-gnome` |
+| Rocky Linux 10 | `rocky10-gnome` |
+
+Set `image` to the chosen recipe and run these commands from the repository root.
 
 ```bash
-make image-check IMAGE=ubuntu26.04-gnome
-make image IMAGE=ubuntu26.04-gnome
-make image-test IMAGE=ubuntu26.04-gnome
+image=ubuntu26.04-gnome
+make image-check IMAGE="$image"
+make image IMAGE="$image"
+make image-test IMAGE="$image"
 ```
 
-Upload `dist/images/ubuntu26.04-gnome/ubuntu26.04-gnome-v0.0.0.qcow2` under
-**Admin → Base Images**. Each new VM gets its own account through cloud-init.
-Windows Remote Desktop connects through the gateway to the GNOME Wayland console.
+Upload the tested `.qcow2` from `dist/images/$image/` under **Admin → Base Images**.
+Each new VM gets its own account through cloud-init. Windows Remote Desktop
+connects through the gateway to the GNOME console.
+
+The [GNOME desktop images workflow](.github/workflows/gnome-images.yml)
+can also build and boot-test one recipe or all four on demand.
 
 For a prebuilt **Rocky Linux 9 with XFCE** sample, visit
 [DevBox-Gateway v2.4.16](https://github.com/define42/DevBox-Gateway/releases/tag/v2.4.16).

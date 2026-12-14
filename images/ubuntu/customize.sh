@@ -4,7 +4,7 @@ set -euo pipefail
 
 # shellcheck disable=SC1091
 . /etc/os-release
-[[ $ID == ubuntu && $VERSION_ID == 26.04 && -d /sys/firmware/efi ]]
+[[ $ID == ubuntu && $VERSION_ID == "${release:?}" && -d /sys/firmware/efi ]]
 [[ $(findmnt -no SOURCE /) == /dev/vda1 ]]
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=l
@@ -48,7 +48,10 @@ rm -rf /var/lib/apt/lists/*
 cloud-init clean --logs --seed --machine-id --configs network
 systemctl stop systemd-random-seed.service
 rm -f /etc/ssh/ssh_host_* /var/lib/systemd/random-seed /etc/netplan/50-cloud-init.yaml
-ln -sf /etc/machine-id /var/lib/dbus/machine-id
+# Newer Ubuntu images use /etc/machine-id directly.
+if [[ -d /var/lib/dbus ]]; then
+    ln -sf /etc/machine-id /var/lib/dbus/machine-id
+fi
 rm -rf /var/log/journal/*
 sync
 fstrim /

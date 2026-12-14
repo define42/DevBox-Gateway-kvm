@@ -1,0 +1,95 @@
+name: GNOME desktop images
+
+on:
+  pull_request:
+    paths:
+      - Makefile
+      - images/**
+      - .github/workflows/gnome-images.yml
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Desktop image to build and boot-test
+        type: choice
+        default: ubuntu26.04-gnome
+        options:
+          - ubuntu26.04-gnome
+          - ubuntu26.10-gnome
+          - rocky9-gnome
+          - rocky10-gnome
+          - all
+      image_version:
+        description: Image version (MAJOR.MINOR.PATCH)
+        type: string
+        default: '0.0.0'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.recipes.outputs.images }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check all recipes and select images
+        id: recipes
+        env:
+          REQUESTED: ${{ inputs.image || 'all' }}
+        run: |
+          images=(ubuntu26.04-gnome ubuntu26.10-gnome rocky9-gnome rocky10-gnome)
+          find images -type f -name '*.sh' -exec shellcheck {} +
+          for image in "${images[@]}"; do
+            make image-check IMAGE="$image"
+          done
+          selected=$(jq -cn --arg name "$REQUESTED" --args \
+            '[$ARGS.positional[] | select($name == "all" or . == $name)]' "${images[@]}")
+          test "$selected" != '[]'
+          echo "images=$selected" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: check
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.check.outputs.images) }}
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build and boot the image on KVM
+        env:
+          IMAGE_VERSION: ${{ inputs.image_version || '0.0.0' }}
+        run: |
+          if [[ ! $IMAGE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Expected a numeric MAJOR.MINOR.PATCH image version.' >&2
+            exit 1
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends acl gpg gpgv qemu-system-x86 qemu-utils ubuntu-keyring xorriso
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          make image
+          make image-test
+
+      - name: Upload the tested image, checksum and manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.image }}-${{ github.run_attempt }}
+          path: |
+            dist/images/${{ matrix.image }}/*.qcow2
+            dist/images/${{ matrix.image }}/*.sha256
+            dist/images/${{ matrix.image }}/*.manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

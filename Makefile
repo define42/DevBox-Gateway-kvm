@@ -121,8 +121,10 @@ clean:
 image image-check image-test: export IMAGE := $(IMAGE)
 image image-check image-test: export IMAGE_VERSION := $(IMAGE_VERSION)
 image image-check image-test:
-	@test "$$IMAGE" = ubuntu26.04-gnome || { echo "Unsupported image: $$IMAGE" >&2; exit 2; }
-	@./images/ubuntu26.04-gnome/build.sh $@
+	@case "$$IMAGE" in \
+		ubuntu26.04-gnome|ubuntu26.10-gnome|rocky9-gnome|rocky10-gnome) ./images/"$$IMAGE"/build.sh $@ ;; \
+		*) echo "Unsupported image: $$IMAGE" >&2; exit 2 ;; \
+	esac
 
 .PHONY: qcow2
 qcow2: generate
