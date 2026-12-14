@@ -234,8 +234,9 @@
     const file = fileInput.files[0];
     if (!file) return;
     const limit = Number(main.dataset.maxUploadBytes);
-    if (!/\.(qcow2|img|raw)$/i.test(file.name)) {
-      imageError("Choose a QCOW2 image with a .qcow2, .img, or .raw filename.");
+    const compressed = /\.qcow2\.zst$/i.test(file.name);
+    if (!compressed && !/\.(qcow2|img|raw)$/i.test(file.name)) {
+      imageError("Choose a QCOW2 image ending in .qcow2, .qcow2.zst, .img, or .raw.");
       return;
     }
     if (file.size === 0 || (limit > 0 && file.size > limit)) {
@@ -259,8 +260,11 @@
     imageMessage.hidden = true;
     progress.hidden = false;
     progressBar.value = 0;
-    progressLabel.textContent = "Uploading image...";
-    progressDetail.textContent = `Uploading ${file.name}. Keep this page open until the image is ready.`;
+    const uploadLabel = compressed ? "Uploading compressed image" : "Uploading image";
+    progressLabel.textContent = `${uploadLabel}...`;
+    progressDetail.textContent = compressed
+      ? `The gateway decompresses ${file.name} as it arrives. Keep this page open until the image is ready.`
+      : `Uploading ${file.name}. Keep this page open until the image is ready.`;
     cancelUpload.disabled = false;
     cancelUpload.focus();
     notice("Uploading base image...");
@@ -268,7 +272,7 @@
       if (activeUpload !== xhr || transferComplete) return;
       if (!upload.lengthComputable || upload.total <= 0) {
         progressBar.removeAttribute("value");
-        progressLabel.textContent = "Uploading image...";
+        progressLabel.textContent = `${uploadLabel}...`;
         return;
       }
       // Byte transfer can finish well before the import response arrives.
@@ -279,7 +283,7 @@
       }
       const percentage = Math.min(99, Math.floor(upload.loaded / upload.total * 100));
       progressBar.value = percentage;
-      progressLabel.textContent = `Uploading image: ${percentage}%`;
+      progressLabel.textContent = `${uploadLabel}: ${percentage}%`;
     };
     xhr.upload.onload = prepareImage;
     xhr.onload = () => {

@@ -98,9 +98,9 @@
               <input type="hidden" name="csrf" value="{{.CSRF}}">
               <div class="col-12 col-md-8">
                 <label class="form-label" for="image-file">Upload Base Image</label>
-                <input class="form-control" id="image-file" name="image" type="file" accept=".qcow2,.img,.raw" aria-describedby="image-upload-help image-upload-limit" required>
-                <p class="form-text mb-1" id="image-upload-help">Use a standalone QCOW2 disk with UEFI boot and cloud-init support. Filenames may end in .qcow2, .img, or .raw. Compressed images are prepared automatically.</p>
-                <p class="form-text mb-0" id="image-upload-limit">Maximum upload: <span data-bytes="{{.MaxImageUploadBytes}}">{{.MaxImageUploadBytes}} bytes</span>.</p>
+                <input class="form-control" id="image-file" name="image" type="file" accept=".qcow2,.qcow2.zst,.img,.raw" aria-describedby="image-upload-help image-upload-limit" required>
+                <p class="form-text mb-1" id="image-upload-help">Use a standalone QCOW2 disk (.qcow2, .img, or .raw) with UEFI boot and cloud-init support. The gateway decompresses .qcow2.zst files during upload and lists them as .qcow2.</p>
+                <p class="form-text mb-0" id="image-upload-limit">The uploaded, decompressed, and normalized files must each be at most <span data-bytes="{{.MaxImageUploadBytes}}">{{.MaxImageUploadBytes}} bytes</span>.</p>
               </div>
               <div class="col-12 col-md-4 d-grid"><button class="btn btn-primary" id="image-upload-button" type="submit"><i class="bi bi-upload me-1" aria-hidden="true"></i>Upload</button></div>
             </form>

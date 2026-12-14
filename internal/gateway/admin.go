@@ -313,9 +313,13 @@ func imageError(w http.ResponseWriter, err error) {
 		http.Error(w, "The image's virtual disk exceeds the maximum size allowed per VM. "+
 			"Choose a smaller image or increase the gateway's VM disk size limit.", http.StatusRequestEntityTooLarge)
 	case errors.As(err, &maxBytes), errors.Is(err, ErrImageTooLarge):
-		http.Error(w, "The image exceeds the configured upload size limit.", http.StatusRequestEntityTooLarge)
+		http.Error(w, "The uploaded, decompressed, or normalized image exceeds the configured upload size limit.",
+			http.StatusRequestEntityTooLarge)
 	case errors.Is(err, ErrAuthentication):
 		http.Error(w, "Your session expired. Sign in again before uploading.", http.StatusUnauthorized)
+	case errors.Is(err, errInvalidZstdImage):
+		http.Error(w, "Unable to decompress the image. Choose a complete .qcow2.zst file with a Zstandard "+
+			"window of at most 64 MiB.", http.StatusBadRequest)
 	case errors.Is(err, ErrInvalid):
 		http.Error(
 			w, "Use a valid standalone QCOW2 image without backing files, encryption, or external data.",

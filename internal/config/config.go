@@ -68,7 +68,7 @@ const (
 	HANDSHAKE_TIMEOUT            = "HANDSHAKE_TIMEOUT"
 )
 
-// DefaultMaxImageUploadBytes bounds uploaded and normalized catalog files.
+// DefaultMaxImageUploadBytes bounds uploaded, decompressed and normalized files.
 const DefaultMaxImageUploadBytes int64 = 20 << 30
 
 // DefaultVMDiskMaxSize is the default maximum virtual capacity of a managed disk.
@@ -136,7 +136,9 @@ func NewSettings() *Settings {
 	s.SetInt(MAX_VDI_PER_USER, "Desktop quota per account", 3)
 	s.SetInt(MAX_CONCURRENT_CREATIONS, "Maximum simultaneous desktop provisioning operations", 2)
 	s.SetInt(MAX_RUNNING_VMS, "Global running desktop limit", 4)
-	s.SetInt64(IMAGE_UPLOAD_MAX_BYTES, "Maximum uploaded qcow2 file size in bytes", DefaultMaxImageUploadBytes)
+	s.SetInt64(
+		IMAGE_UPLOAD_MAX_BYTES, "Maximum bytes per uploaded, decompressed, or normalized image", DefaultMaxImageUploadBytes,
+	)
 	s.SetDuration(IMAGE_UPLOAD_TIMEOUT, "Maximum image upload and import duration", 30*time.Minute)
 	s.SetDuration(VM_CREATE_TIMEOUT, "Maximum desktop creation duration including queue wait", 30*time.Minute)
 	s.SetDuration(VM_START_TIMEOUT, "Maximum time to wait for a desktop to start", 30*time.Second)

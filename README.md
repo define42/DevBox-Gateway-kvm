@@ -108,8 +108,9 @@ The gateway can start with an empty image catalog; no desktop image is required
 at startup. Prepare a sample now or upload your own compatible QCOW2 image later
 through **Admin → Base Images**.
 
-For a prebuilt GNOME desktop, [download and verify a release image](images/README.md#download-a-desktop-image).
-Decompress the `.qcow2.zst` file before uploading the disk.
+For a prebuilt GNOME desktop, [download a release image](images/README.md#download-a-desktop-image).
+Upload the complete `.qcow2.zst` file directly under **Admin → Base Images**.
+The gateway decompresses it as it arrives.
 
 To build a **GNOME desktop** locally, install the tools in the
 [image build guide](images/README.md) and choose a recipe.
@@ -183,7 +184,8 @@ These accounts are for local development. See [LDAP setup](testldap/README.md)
 for directory configuration and group membership.
 
 1. Sign in as `administrator`, open **Admin → Base Images**, and upload a
-   compatible QCOW2 desktop image. The gateway validates and prepares it for use.
+   compatible `.qcow2` or `.qcow2.zst` desktop image. The gateway validates
+   and prepares it for use.
 2. Sign in as a desktop user, select **Create DevBox**, enter a name, and choose
    an uploaded image. The progress bar reports disk preparation and configuration.
 3. Select **Start**. A **running** state means the RDP console is available;
@@ -347,7 +349,7 @@ covers image uploads, storage, automatic TLS/ACME, and external LDAP.
 | User controls | Create, start, request shutdown, remove a stopped VM, and download an RDP connection file. |
 | Creation progress | Live disk-copy progress followed by configuration and finalization; creation leaves the VM stopped. |
 | Administrator controls | View all owners' VMs, start/stop/delete them, and upload or remove shared QCOW2 images. |
-| Image catalog | Validated standalone QCOW2 uploads become available in Create DevBox; DEFLATE- and Zstd-compressed images are normalized in Go. |
+| Image catalog | The gateway decompresses `.qcow2.zst` during upload and normalizes QCOW2 disks with DEFLATE or Zstd clusters in Go. |
 | Desktop access | Owner-only, short-lived RDP grants; administrators do not gain access to other users' consoles. |
 | Graphics | Native RDP console with bitmap or H.264 AVC420 output using the bundled pure Go encoder. |
 | Display and input | 2D virtio-gpu framebuffer, keyboard and pointer input, and client-driven single-monitor resizing with guest support. |
@@ -356,9 +358,9 @@ covers image uploads, storage, automatic TLS/ACME, and external LDAP.
 | Persistence | VM disks, firmware settings, seeds, image catalog, and metadata survive gateway restarts. |
 
 The default limits are **3 desktops per user**, **4 running desktops globally**,
-and **20 GiB per uploaded image**, with a **30-minute upload/import request
-limit**. These are configurable. The host must have sufficient resources; these
-limits are not a host resource scheduler or disk quota system.
+and **20 GiB each** for the uploaded file, decompressed QCOW2, and normalized
+disk, with a **30-minute upload/import request limit**. These limits are
+configurable. Plan host resources and disk quotas separately.
 
 The image catalog can be empty, including after removing its last template.
 Uploaded templates can be removed without deleting existing desktops because

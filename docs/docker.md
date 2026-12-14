@@ -114,10 +114,11 @@ that message does not necessarily mean both authentication methods are set.
 
 Open **https://localhost:8443** and accept the locally generated self-signed
 certificate in your browser and RDP client. Sign in as **`administrator`** with
-password **`dogood`**, open **Admin → Base Images**, and upload a compatible QCOW2
-desktop image. The image catalog starts empty; VM creation becomes available once
-an administrator has uploaded a template. Uploads that use DEFLATE or Zstd
-compression are validated and normalized by the built-in Go importer.
+password **`dogood`**, open **Admin → Base Images**, and upload a compatible
+`.qcow2` or `.qcow2.zst` desktop image. The gateway decompresses `.qcow2.zst`
+files during upload. The built-in Go importer validates the disk and normalizes
+any DEFLATE- or Zstd-compressed clusters. VM creation becomes available once
+an administrator has uploaded a template.
 
 Then sign in as `johndoe` or `testuser` (also password **`dogood`**), select
 **Create DevBox**, and choose an uploaded image. See the

@@ -132,12 +132,20 @@ func uploadRequest(
 	t *testing.T, s *Server, raw, csrf string, content []byte, extra, truncate bool,
 ) *httptest.ResponseRecorder {
 	t.Helper()
+
+	return uploadNamedImage(t, s, raw, csrf, "Rocky.qcow2", content, extra, truncate)
+}
+
+func uploadNamedImage(
+	t *testing.T, s *Server, raw, csrf, name string, content []byte, extra, truncate bool,
+) *httptest.ResponseRecorder {
+	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	if err := writer.WriteField("csrf", csrf); err != nil {
 		t.Fatal(err)
 	}
-	part, err := writer.CreateFormFile("image", "Rocky.qcow2")
+	part, err := writer.CreateFormFile("image", name)
 	if err != nil {
 		t.Fatal(err)
 	}

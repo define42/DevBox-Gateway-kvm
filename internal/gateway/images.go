@@ -20,7 +20,7 @@ import (
 // DefaultImageID identifies the operator-configured base image, which cannot be deleted.
 const DefaultImageID = "default"
 
-// DefaultMaxImageUploadBytes bounds both uploaded and normalized catalog files.
+// DefaultMaxImageUploadBytes bounds uploaded, decompressed and normalized files.
 const DefaultMaxImageUploadBytes int64 = 20 << 30
 
 const maxImageVirtualSize int64 = 1 << 40
@@ -205,7 +205,8 @@ func (m *Manager) Images(ctx context.Context) ([]Image, error) {
 	return images, nil
 }
 
-// ImportImage streams a standalone QCOW2 template into a private staging directory.
+// ImportImage streams a standalone QCOW2 template, optionally wrapped in Zstandard,
+// into a private staging directory. The catalog name excludes the archive suffix.
 // Compressed or unsupported layouts are normalized before publication. Only one
 // import runs at a time, and interrupted imports never become selectable templates.
 func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader) (Image, error) {
@@ -214,6 +215,11 @@ func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader)
 		return Image{}, err
 	}
 	defer finish()
+	save := saveImageUpload
+	if strings.HasSuffix(strings.ToLower(name), ".qcow2.zst") {
+		name = name[:len(name)-len(".zst")]
+		save = saveZstdImageUpload
+	}
 	if !validImageName(name) || input == nil {
 		return Image{}, fmt.Errorf("invalid image name or empty upload: %w", ErrInvalid)
 	}
@@ -242,7 +248,7 @@ func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader)
 		_ = os.RemoveAll(staging) //nolint:gosec // Only the server-generated private import directory.
 	}()
 	upload := filepath.Join(staging, "upload.qcow2")
-	if err := saveImageUpload(ctx, upload, input, m.config.MaxImageUploadBytes); err != nil {
+	if err := save(ctx, upload, input, m.config.MaxImageUploadBytes); err != nil {
 		return Image{}, err
 	}
 	image.VirtualSizeBytes, err = validateUploadedQCOW2(upload)

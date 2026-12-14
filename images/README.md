@@ -20,12 +20,24 @@ SELinux and uses NetworkManager.
 ## Download a desktop image
 
 Open [GNOME desktop image releases](https://github.com/define42/DevBox-Gateway-kvm/releases?q=gnome-images)
-and select one release. In **Assets**, download the `.qcow2.zst` and
-`.qcow2.sha256` files for the same desktop into an empty directory.
-The optional `.manifest.json` records the build source. On Ubuntu, install
-`zstd` with `sudo apt-get install zstd` if needed.
+and select one release. In **Assets**, download the `.qcow2.zst` file for your
+desktop. [Upload it directly](#connect-through-the-gateway) under **Admin → Base Images**.
+The gateway decompresses the file as it arrives. The optional `.manifest.json`
+records the build source.
 
-For example, to prepare Rocky Linux 10 version 1.0.0, run
+If the release lists numbered parts, download every part for that desktop
+into an empty directory and join them before uploading. For example, for
+Rocky Linux 10 version 1.0.0, run
+
+```bash
+cat rocky10-gnome-v1.0.0.qcow2.zst.part-* > rocky10-gnome-v1.0.0.qcow2.zst
+```
+
+### Verify the release checksum locally
+
+The published SHA-256 covers the **uncompressed QCOW2**. To verify it before
+uploading, download the matching `.qcow2.sha256` alongside the complete archive.
+On Ubuntu, install `zstd` with `sudo apt-get install zstd` if needed.
 
 ```bash
 disk=rocky10-gnome-v1.0.0.qcow2
@@ -33,9 +45,9 @@ zstd -d "$disk.zst"
 sha256sum --check "$disk.sha256"
 ```
 
-For an archive split into numbered parts, download every part and replace the
-`zstd -d` line with `cat "$disk".zst.part-* | zstd -d > "$disk"`. The checksum
-covers the **uncompressed QCOW2**. After it passes, [upload that disk](#connect-through-the-gateway).
+For split archives, you can skip creating the joined archive and replace the
+`zstd -d` line with `cat "$disk".zst.part-* | zstd -d > "$disk"`. After the
+checksum passes, [upload the verified disk](#connect-through-the-gateway).
 
 ## Publish desktop images
 
@@ -120,8 +132,9 @@ tree status and build time.
 ## Connect through the gateway
 
 1. [Start the gateway](../README.md#start-the-gateway). In **Admin → Base Images**
-   upload the complete `.qcow2` file. For a native development gateway you can
-   also set `GATEWAY_IMAGE` to its absolute path with `make gateway`. The gateway
+   upload the complete `.qcow2.zst` or `.qcow2` file. To configure a startup
+   template instead, point `BASE_IMAGE` (`GATEWAY_IMAGE` with `make gateway`)
+   at the absolute path of the **uncompressed** `.qcow2` file. The gateway
    process needs read access to that file.
 2. Select the image in **Create DevBox**, create the VM and start it. The
    gateway supplies a NoCloud disk with the authenticated user's account,

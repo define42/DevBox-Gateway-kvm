@@ -357,12 +357,19 @@ The catalog starts empty and may remain empty until the first upload. It is
 stored under `<state>/images`; a template has its own QCOW2 file and metadata.
 Users cannot create a new desktop until at least one template is available.
 
-On **Admin → Base Images**, choose a file under **Upload Base Image**, then
-select **Upload**. Keep the page open through both transfer and preparation.
-The transfer percentage measures upload bytes; validation and conversion follow
-as a separate phase. **Cancel upload** cancels the request and refreshes the
-catalog in case publication already completed. Logging out or losing the session
-also cancels an in-progress import.
+On **Admin → Base Images**, choose a `.qcow2` or `.qcow2.zst` file under
+**Upload Base Image**, then select **Upload**. The gateway decompresses
+`.qcow2.zst` files as they arrive and drops the final `.zst` from the catalog
+name. For example, `desktop.qcow2.zst` appears as `desktop.qcow2`.
+The gateway keeps no copy of the archive and accepts Zstandard windows up to
+64 MiB. The GNOME release archives use a compatible window size.
+
+Keep the page open through both transfer and preparation. The transfer
+percentage measures bytes sent by the browser, which are compressed for a
+`.qcow2.zst` upload. Validation and conversion follow as a separate phase.
+**Cancel upload** cancels the request and refreshes the catalog in case
+publication already completed. Logging out or losing the session also
+cancels an in-progress import.
 
 A usable template must contain an x86-64 UEFI bootloader, systemd, cloud-init,
 a graphical desktop, a display manager, and virtio disk, network, and display
@@ -370,12 +377,13 @@ drivers, plus PS/2 keyboard and virtio-input tablet support. Audio playback also
 requires `virtio_snd` and a desktop audio stack. Upload validation checks storage
 format, not whether the installed guest can boot or provision successfully.
 
-- Uploads must contain standalone QCOW2 version 2 or 3 data. The file picker
-  accepts `.qcow2`, `.img`, and `.raw` names, but raw-format uploads are rejected.
+- Uploads must contain standalone QCOW2 version 2 or 3 data after any Zstandard
+  decompression. The file picker also accepts `.img` and `.raw` names for
+  QCOW2 files. Raw-format disks are rejected.
 - Backing files, encryption, internal snapshots, external data files, dirty or
   corrupt flags, and unsupported incompatible features are rejected.
-- Images using DEFLATE or Zstd compression, extended L2 entries, shared clusters,
-  or alternate refcount widths are normalized by the built-in Go importer. It
+- The built-in Go importer normalizes images with DEFLATE- or Zstd-compressed
+  clusters, extended L2 entries, shared clusters, or alternate refcount widths. It
   also rebuilds layouts whose refcount tables cannot cover their full virtual
   capacity. Consistent bitmap metadata is discarded during normalization.
   Conversion preserves virtual capacity and guest data, producing a standalone
@@ -387,8 +395,9 @@ format, not whether the installed guest can boot or provision successfully.
 - Administrator QCOW2 imports retain an independent 1 TiB virtual-capacity
   ceiling even when `VM_DISK_MAX_SIZE` is raised. A configured QCOW2
   `BASE_IMAGE` may be larger when the policy is raised.
-- The upload file and the normalized file each have a default limit of 20 GiB;
-  this is separate from virtual capacity.
+- `IMAGE_UPLOAD_MAX_BYTES` (20 GiB by default) applies separately to the
+  uploaded file, the decompressed QCOW2, and the normalized output. Virtual
+  capacity has its own limit.
 - Only one upload/import runs at a time. Image names must be unique, ignoring
   case. An incomplete import is not published as a selectable template.
 
@@ -421,12 +430,13 @@ IMAGE_UPLOAD_MAX_BYTES=42949672960 IMAGE_UPLOAD_TIMEOUT=1h make gateway
 
 Image normalization has its own 30-minute cap, even when the overall
 request timeout is longer. Session expiry can also end the operation. Reserve
-space for the upload, converted output, and guest clones; the per-file limit is
-not a total state-directory quota.
+space for the decompressed disk, converted output, and guest clones. The
+per-file limit does not cap total state-directory usage.
 
 Validated images become available to every allowed user in **Create DevBox**.
-If explicitly configured, the optional `BASE_IMAGE` template (`GATEWAY_IMAGE` in
-the Make helper) is marked **Default** and **Protected**; it cannot be removed through the UI.
+The optional startup template `BASE_IMAGE` (`GATEWAY_IMAGE` in the Make helper)
+requires a supported uncompressed QCOW2 file. It is marked **Default** and
+**Protected** and cannot be removed through the UI.
 Removing an uploaded image, including the last template, removes it from
 the catalog but preserves existing VMs, whose disks are independent. A
 filesystem reflink may initially share storage blocks without creating a QCOW2

@@ -160,6 +160,50 @@ test("upload handlers are attached before opening the request", () => {
   assert.equal(f.nodes["image-upload-cancel"].disabled, false);
 });
 
+test("the image picker and upload handler accept standalone and Zstandard QCOW2 images", () => {
+  const html = readFileSync(path.join(__dirname, "admin.html"), "utf8");
+  const accept = html.match(/<input[^>]*id="image-file"[^>]*accept="([^"]+)"/)[1].split(",");
+  for (const suffix of [".qcow2", ".qcow2.zst", ".img", ".raw"]) {
+    assert.ok(accept.includes(suffix), suffix);
+    const f = fixture();
+    f.file.files[0].name = "base" + suffix;
+    assert.ok(f.start(), suffix);
+  }
+});
+
+test("compressed upload progress tracks the transfer until the gateway prepares the image", () => {
+  const f = fixture();
+  f.file.files[0].name = "Ubuntu.QCOW2.ZST";
+  const xhr = f.start();
+  assert.match(f.nodes["image-progress-detail"].textContent, /gateway decompresses Ubuntu\.QCOW2\.ZST as it arrives/);
+  xhr.progress(0, 0, false);
+  assert.equal(f.nodes["image-progress-label"].textContent, "Uploading compressed image...");
+  xhr.progress(250, 1000);
+  assert.equal(f.bar.value, 25);
+  assert.equal(f.nodes["image-progress-label"].textContent, "Uploading compressed image: 25%");
+  xhr.progress(1000, 1000);
+  assertPreparing(f);
+  xhr.respond();
+  assertFinished(f);
+  assert.equal(f.form.resets, 1);
+});
+
+test("unsupported, empty, or oversized compressed files fail before upload", () => {
+  for (const [name, size, error] of [
+    ["base.zst", 100, /\.qcow2\.zst/],
+    ["base.img.zst", 100, /\.qcow2\.zst/],
+    ["base.qcow2.zst.zip", 100, /\.qcow2\.zst/],
+    ["base.qcow2.zst", 0, /empty/],
+    ["base.qcow2.zst", 10000001, /upload limit/],
+  ]) {
+    const f = fixture();
+    f.file.files = [{ name, size }];
+    f.start();
+    assert.equal(f.requests.length, 0);
+    assert.match(f.nodes["image-error"].textContent, error);
+  }
+});
+
 test("an incomplete transfer never rounds up to 100 percent", () => {
   const f = fixture();
   const xhr = f.start();

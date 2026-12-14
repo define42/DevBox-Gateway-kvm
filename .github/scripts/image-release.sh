@@ -14,9 +14,14 @@ assets=()
     printf 'Built and boot-tested on KVM from [commit %s](https://github.com/%s/commit/%s).\n\n' \
         "${GITHUB_SHA:0:12}" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
     cat <<'NOTES'
-Choose a desktop below. Download its Zstandard archive and SHA-256 file into
-an empty directory. The manifest records the build source. Run the commands
-for that desktop, then upload the verified `.qcow2` under **Admin → Base Images**.
+Download a desktop's complete `.qcow2.zst` and upload it under **Admin → Base Images**.
+The gateway decompresses it during upload. For split downloads, join all
+numbered parts in order into a single `.qcow2.zst` before uploading.
+
+To verify a download locally, save the archive or all its parts and the matching
+`.qcow2.sha256` in an empty directory. Run the commands below for your desktop.
+The checksum covers the uncompressed `.qcow2`, which you can also upload.
+The manifest records the build source.
 NOTES
 } > "$notes"
 

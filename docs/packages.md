@@ -96,8 +96,8 @@ sudo journalctl -u devbox-kvm -f
 ```
 
 Open the configured HTTPS address and sign in with an LDAP administrator account.
-Upload a compatible QCOW2 desktop image under **Admin → Base Images**, then
-follow the [desktop workflow](gateway.md#create-and-connect-to-a-desktop).
+Upload a compatible `.qcow2` or `.qcow2.zst` desktop image under **Admin → Base Images**,
+then follow the [desktop workflow](gateway.md#create-and-connect-to-a-desktop).
 A new installation starts with an empty image catalog.
 
 ## Startup checks
