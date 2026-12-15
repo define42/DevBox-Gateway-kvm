@@ -37,6 +37,7 @@ type framebuffer struct {
 	frameShared    bool
 	tileVersions   []uint64
 	seq            uint64
+	publishedAt    time.Time
 	done           chan struct{}
 	changed        chan struct{}
 	linearInterval time.Duration
@@ -155,14 +156,21 @@ func (d *framebuffer) flush(width, height int, img *image.RGBA) error {
 	d.frame = frame
 	d.frameBGRX = false
 	d.frameShared = false
-	d.seq++
-	d.markFrameDamageLocked(nil)
-	d.publishInputGeometry(width, height)
-	close(d.changed)
-	d.changed = make(chan struct{})
+	d.publishFrameLocked(nil)
 	d.mu.Unlock()
 
 	return nil
+}
+
+// Keep the monotonic publication time with the sequence. A viewer can then
+// reject frames queued before input without taking the pixel lock on input.
+func (d *framebuffer) publishFrameLocked(damage []image.Rectangle) {
+	d.seq++
+	d.publishedAt = time.Now()
+	d.markFrameDamageLocked(damage)
+	d.publishInputGeometry(d.width, d.height)
+	close(d.changed)
+	d.changed = make(chan struct{})
 }
 
 // StartVGATextFallback presents legacy VGA text until the GPU supplies a frame.
@@ -284,10 +292,11 @@ const (
 )
 
 type displayFrame struct {
-	width  int
-	height int
-	pix    []byte
-	seq    uint64
+	width       int
+	height      int
+	pix         []byte
+	seq         uint64
+	publishedAt time.Time
 }
 
 // DisplayInput receives X11 keysyms and absolute pointer events from remote displays.
@@ -356,7 +365,9 @@ func (d *framebuffer) changedFrame(sequence uint64, force bool) (displayFrame, b
 	}
 	d.frameShared = true
 
-	return displayFrame{width: d.width, height: d.height, pix: d.frame, seq: d.seq}, true, d.changed
+	return displayFrame{
+		width: d.width, height: d.height, pix: d.frame, seq: d.seq, publishedAt: d.publishedAt,
+	}, true, d.changed
 }
 
 func (d *framebuffer) snapshotLocked() displayFrame {
@@ -368,10 +379,11 @@ func (d *framebuffer) snapshotLocked() displayFrame {
 	}
 
 	return displayFrame{
-		width:  d.width,
-		height: d.height,
-		pix:    frame,
-		seq:    d.seq,
+		width:       d.width,
+		height:      d.height,
+		pix:         frame,
+		seq:         d.seq,
+		publishedAt: d.publishedAt,
 	}
 }
 

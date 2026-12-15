@@ -47,6 +47,9 @@ type Snapshot struct {
 	Pipeline       *PipelineSnapshot `json:"pipeline,omitempty"`
 	Network        *NetworkSnapshot  `json:"network,omitempty"`
 	RDPSessions    []RDPSessionEvent `json:"rdpSessions,omitempty"`
+
+	// Older workers omit this summary. A supported worker starts with zero samples.
+	WheelLatency *WheelLatencySnapshot `json:"wheelLatency,omitempty"`
 }
 
 // Validate checks the fixed schema's value domain, not cumulative ordering.
@@ -83,6 +86,9 @@ func (s Snapshot) Validate() error {
 	if err := s.Pipeline.Validate(); err != nil {
 		return err
 	}
+	if err := s.WheelLatency.Validate(); err != nil {
+		return err
+	}
 	if err := validateRDPSessions(s.RDPSessions); err != nil {
 		return err
 	}
@@ -100,9 +106,9 @@ func finiteNonnegative(value float64) bool {
 }
 
 // Collector outlives individual displays and RDP connections, including guest
-// firmware resets. Work counters are atomic and never perform I/O; membership
-// terminal-session history and ACK-wait transitions share a short lock with
-// heartbeat observation.
+// firmware resets. Membership, terminal-session history, wheel timing and ACK
+// waits share a short lock with heartbeat observation. The rest of the work
+// counters are atomic. No hot-path observation performs I/O.
 type Collector struct {
 	vcpus         vcpuSource
 	start         time.Time
@@ -115,9 +121,10 @@ type Collector struct {
 	writeCount    atomic.Uint64
 	sentBytes     atomic.Uint64
 	receivedBytes atomic.Uint64
-	mu            sync.Mutex // Membership, terminal sessions and ACK waits; never held over I/O.
+	mu            sync.Mutex // Never held over I/O.
 	connections   map[*Connection]struct{}
 	pipeline      pipelineCounters
+	wheel         wheelCounters
 	ackBlocked    uint64 // Completed ACK wait intervals, protected by mu.
 	rdpSequence   uint64
 	rdpSessions   []RDPSessionEvent
@@ -162,6 +169,7 @@ func (c *Collector) Snapshot() Snapshot {
 	now := time.Now()
 	snapshot.Connections = uint32(len(c.connections))
 	for connection := range c.connections {
+		connection.expireWheelLocked(now)
 		backend := backendName(connection.backend.Load())
 		if snapshot.Encoder == "" {
 			snapshot.Encoder = backend
@@ -182,7 +190,11 @@ func (c *Collector) Snapshot() Snapshot {
 			}
 		}
 	}
+	wheel := c.wheel
 	c.mu.Unlock()
+	snapshot.WheelLatency = &WheelLatencySnapshot{
+		Changed: wheel.changed.snapshot(), Substantial: wheel.substantial.snapshot(),
+	}
 	snapshot.sampleProcessResources()
 	snapshot.VCPUStats = c.vcpus.snapshot()
 
@@ -200,6 +212,9 @@ type Connection struct {
 	source       atomic.Uint64
 	output       atomic.Uint64
 	blockedSince time.Time // Protected by collector.mu; may start after pacing ends.
+
+	wheelPending                   atomic.Bool // Lets the send path skip the lock outside scrolling.
+	wheelChanged, wheelSubstantial time.Time   // Protected by collector.mu.
 }
 
 // Encoded records codec service time and the active bitmap or H.264 encoder.
@@ -253,6 +268,7 @@ func (c *Connection) Close() {
 	c.collector.mu.Lock()
 	c.collector.ackBlocked = boundedSum(c.collector.ackBlocked, waitNanos(c.blockedSince, time.Now()))
 	c.blockedSince = time.Time{}
+	c.resetWheelLocked()
 	delete(c.collector.connections, c)
 	c.collector.mu.Unlock()
 }

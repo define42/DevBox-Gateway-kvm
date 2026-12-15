@@ -431,6 +431,14 @@ boost. It checks the average time from capture through encoding and writing
 to the client, without polling host CPU usage. The boost expires after
 300 ms without enough motion or processing headroom.
 
+The first full wheel step with no buttons held requests 60 FPS immediately
+for 220 ms. A new burst starts after more than 500 ms without a qualifying
+step. Further steps in the burst leave the original deadline in place.
+Continued scrolling can qualify for sustained motion after six substantial
+frames in 220 ms. A regular frame taking more than 12.5 ms from capture to
+send suspends the wheel boost for 250 ms. The writer still waits for guest
+updates and applies client feedback throughout the boost.
+
 Dragging with the left button also raises the ceiling to 60 FPS for both
 absolute and relative pointer movement. The drag boost ends on release or
 after 150 ms without movement. Sustained screen motion can still qualify

@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,12 +61,12 @@ func TestRDPWaitReadyBeforeFirstGuestFrame(t *testing.T) {
 	// Session represents a fully activated connection. Suppression prevents
 	// writes and proves readiness does not depend on publishing a guest frame.
 	session := &rdp.Session{Width: 800, Height: 600, BitsPerPixel: 32}
-	var suppressed atomic.Bool
-	suppressed.Store(true)
+	viewer := &rdpViewer{}
+	viewer.suppressed.Store(true)
 	stop := make(chan struct{})
 	close(stop)
 	for range 2 {
-		if err := d.writeFrames(conn, session, stop, nil, &suppressed, nil); err != nil {
+		if err := d.writeFrames(conn, session, stop, viewer); err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)

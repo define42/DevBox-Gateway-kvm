@@ -389,6 +389,10 @@ func TestRDPSessionHeartbeatAndWorstCasePacket(t *testing.T) {
 	})
 
 	cpu, resident := 1e12, uint64(math.MaxUint64)
+	wheel := WheelLatencyStats{
+		P50Ms: new(0.0000012345678901234567), P95Ms: new(999.9999999999999),
+		Samples: math.MaxInt64, Merged: math.MaxInt64, Timeouts: math.MaxInt64,
+	}
 	worst := Snapshot{
 		Version: Version, Sequence: math.MaxUint64, ElapsedSeconds: 1e9,
 		CPUSeconds: &cpu, ResidentBytes: &resident, Connections: maxConnections, Encoder: "mixed",
@@ -403,7 +407,8 @@ func TestRDPSessionHeartbeatAndWorstCasePacket(t *testing.T) {
 			ConvertNanos: math.MaxInt64, ConvertCount: math.MaxInt64, ACKBlockedNanos: math.MaxInt64,
 			OutstandingACKs: maxConnections * 2,
 		},
-		Network: &NetworkSnapshot{SentBytes: math.MaxInt64, ReceivedBytes: math.MaxInt64},
+		Network:      &NetworkSnapshot{SentBytes: math.MaxInt64, ReceivedBytes: math.MaxInt64},
+		WheelLatency: &WheelLatencySnapshot{Changed: wheel, Substantial: wheel},
 	}
 	for index := range maxRDPSessionEvents {
 		worst.RDPSessions = append(worst.RDPSessions, RDPSessionEvent{

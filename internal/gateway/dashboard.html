@@ -230,6 +230,28 @@
                 </details>
               </div>
             </section>
+            <section class="mb-3" aria-labelledby="performance-wheel-title">
+              <h3 class="h6 mb-2" id="performance-wheel-title">RDP wheel latency</h3>
+              <p class="small text-body-secondary mb-0" id="performance-wheel-note">Not sampled</p>
+              <div id="performance-wheel-stats" hidden>
+                <div class="table-responsive gateway-vcpu-table" role="region" aria-label="Wheel latency measurements" tabindex="0">
+                  <table class="table table-sm table-hover text-end small mb-0" aria-labelledby="performance-wheel-title" aria-describedby="performance-wheel-description">
+                    <thead><tr>
+                      <th scope="col">First frame</th><th scope="col">P50 (ms)</th><th scope="col">P95 (ms)</th>
+                      <th scope="col">Samples</th><th scope="col">Merged</th><th scope="col">Timeouts</th>
+                    </tr></thead>
+                    <tbody id="performance-wheel-rows"></tbody>
+                  </table>
+                </div>
+                <p class="small text-body-secondary my-2" id="performance-wheel-description">Timing starts when the gateway receives wheel input and ends when it sends a changed H.264 frame to that viewer. This excludes client display time. Unrelated animations can count.</p>
+                <details>
+                  <summary class="small">How to read wheel latency</summary>
+                  <p class="small text-body-secondary my-2">Changed tracks the first frame with any desktop change. Substantial waits for at least 1/16 of the 16×16 pixel blocks to change in one frame, with a minimum of four blocks.</p>
+                  <p class="small text-body-secondary mb-2">P50 (median) and P95 (95th percentile) use the latest 128 successful samples per row. A dash means no samples yet.</p>
+                  <p class="small text-body-secondary mb-0">Counts cover all connections since VM start. Extra wheel steps merge into the pending measurement. It times out after one second.</p>
+                </details>
+              </div>
+            </section>
             <dl class="performance-grid mb-3" id="performance-metrics" aria-busy="false">
               <div class="performance-metric"><dt>VM process CPU</dt><dd id="performance-cpu">Not sampled</dd><dd class="performance-hint">100% is one host CPU core; values can exceed 100%.</dd></div>
               <div class="performance-metric"><dt>Host resident memory</dt><dd id="performance-resident">Not sampled</dd><dd class="performance-hint">Memory resident in the host process, not guest free RAM.</dd></div>

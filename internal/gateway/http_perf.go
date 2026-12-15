@@ -137,6 +137,12 @@ func performanceReportNotes() []string {
 		"encodeMs and writeMs are interval averages, not percentiles. Encode time excludes capture/conversion. " +
 			"ACK is the slowest current viewer's smoothed send-to-ACK turnaround, " +
 			"not pure network or input-to-display latency.",
+		"wheelLatency measures time from wheel receipt to sending the first changed or substantial AVC frame " +
+			"published after input to that viewer. Substantial means at least four changed 16x16 blocks covering " +
+			"at least 1/16 of the picture. Unrelated changes may qualify. Client display time is excluded.",
+		"wheelLatency p50Ms and p95Ms use the last 128 successful observations per metric across viewers. " +
+			"Lifetime totals count completed waits (samples), extra wheel steps during waits (merged) and " +
+			"waits reaching one second (timeouts). Percentiles are null until a wait completes.",
 		"pipeline separates virtio transfer/flush, framebuffer capture and colour conversion. Times are interval " +
 			"service-time averages, not CPU time or percentiles. Stages have different operation counts; do not add " +
 			"their means to estimate frame latency. A null pipeline means unsupported worker telemetry.",

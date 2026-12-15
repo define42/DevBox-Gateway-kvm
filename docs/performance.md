@@ -67,7 +67,7 @@ backend errors fail the request instead of returning a misleading partial report
 | `vcpuStats` | Per-vCPU utilization, KVM exits, userspace returns, interrupts and halt activity. See [Virtual CPUs](#virtual-cpus). |
 | `memoryStats` | Current KVM page mappings, KVM fault and TLB flush rates, and host process fault rates. See [KVM memory](#kvm-memory). |
 | `requestedEncoder` | Worker graphics configuration: `software` normally, or `bitmap` when bitmap-only compatibility diagnosis is enabled. This is not the currently active client path; see `encoder`. |
-| `rdpProfile` | Fixed compatibility label `smooth`. [H.264 pacing](runtime.md#rdp-graphics-pacing) can raise the 30 FPS ceiling to 60 FPS during left-button dragging or sustained screen motion. The label stays the same as the rate changes. |
+| `rdpProfile` | Fixed compatibility label `smooth`. [H.264 pacing](runtime.md#rdp-graphics-pacing) can raise the 30 FPS ceiling to 60 FPS when scrolling starts, during left-button dragging or during sustained screen motion. The label stays the same as the rate changes. |
 | `encoder`, `connections` | Active RDP backend and viewer count. `software` is the bundled pure Go H.264 encoder, `bitmap` is the bitmap path, `mixed` means viewers use different backends. An empty encoder means no active encoder. |
 | `cpuPercent` | Worker CPU including guest execution and encoding; 100% is one host CPU. It is not normalized by `vcpus`. |
 | `residentBytes` | Host worker resident memory, not guest used/free RAM. |
@@ -78,6 +78,7 @@ backend errors fail the request instead of returning a misleading partial report
 | `network.sentMbps`, `network.receivedMbps` | Recent RDP download and upload rates respectively, using the actual measured interval and decimal Mbps (1 Mbps = 1,000,000 bits/s). Null until two valid samples are available. |
 | `encodeMs`, `writeMs` | Interval average H.264 codec service time and graphics transport write time, in milliseconds. Not percentiles. Capture/conversion is excluded from encoding; write time can include backpressure. |
 | `ackMs` | Slowest current viewer's smoothed graphics acknowledgment turnaround, including client processing. Not pure network RTT or input-to-display delay; an old ACK value alone cannot rule out a stalled client. |
+| `wheelLatency` | Time from wheel input to the first changed and first substantial H.264 frames sent to the same viewer. See [Wheel latency](#wheel-latency). |
 | `pipeline` | Additional graphics-stage measurements described below; null for stopped/unavailable/older workers. |
 
 The additive `network` object contains `sentBytes`, `receivedBytes`, `sentMbps`,
@@ -151,6 +152,33 @@ establish which page sizes the guest OS uses. Rates need two valid samples.
 Each VM-wide KVM rate requires a valid rate for every configured vCPU.
 A firmware reset starts fresh vCPU baselines while host process counters
 continue until worker exit. A KVM fault alone does not establish host swapping.
+
+### Wheel latency
+
+Open **Performance → RDP wheel latency** or inspect `wheelLatency` in the
+JSON report. Each full wheel step without held buttons starts two independent
+measurements on an active H.264 connection. Both start at the VM worker's
+receipt of the input packet. Each ends when the worker successfully writes
+the first qualifying frame published after that input.
+
+| Metric | First qualifying frame |
+| --- | --- |
+| `changed` | Any change in encoded desktop pixels. A blinking caret or unrelated animation may qualify. |
+| `substantial` | At least four changed 16×16 blocks and at least 1/16 of all blocks changed in one frame. This helps filter small updates when testing scrolling. |
+
+These are server-side timings. They exclude delivery to the client,
+decoding and display. Neither metric establishes that scrolling caused
+the change. Forced refreshes, unchanged captures and pointer-only updates
+are excluded. Minimizing, resizing the RDP surface, switching to bitmap
+or disconnecting cancels pending measurements.
+
+Each row reports nearest-rank `p50Ms` and `p95Ms` over its latest 128
+successful measurements across connections. Both are null before the first
+sample. The counters cover the worker's lifetime. `samples` counts completed
+measurements. While a row is waiting, extra steps increment `merged` and
+keep the original start time. A wait reaching one second increments
+`timeouts` and contributes no percentile sample. Older workers omit
+`wheelLatency`.
 
 ### Graphics pipeline
 

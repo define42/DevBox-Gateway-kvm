@@ -19,7 +19,8 @@ const performanceStaleAfter = 3 * telemetry.Interval
 
 // VMPerformance is a bounded, owner-scoped view of one current VM process.
 // CPUPercent counts one fully used host CPU as 100%; null means unavailable.
-// Timings are interval averages, except ACKMs, which is the latest ACK sample.
+// Timings are interval averages except ACKMs (latest ACK estimate) and
+// WheelLatency (rolling percentiles across this worker's viewers).
 // PayloadBytes excludes transport overhead; Network includes RDP transport bytes.
 // All rates use the measured sample interval.
 type VMPerformance struct {
@@ -46,6 +47,9 @@ type VMPerformance struct {
 	Pipeline              *VMPipelinePerformance      `json:"pipeline"`
 	Network               *VMNetworkPerformance       `json:"network"`
 	RDPSessions           []telemetry.RDPSessionEvent `json:"rdpSessions,omitempty"`
+
+	// Older workers omit this summary. A supported worker starts with zero samples.
+	WheelLatency *telemetry.WheelLatencySnapshot `json:"wheelLatency,omitempty"`
 }
 
 // PerformanceBackend optionally supplies private in-memory worker telemetry.
@@ -233,6 +237,7 @@ func performanceAdvances(previous, current telemetry.Snapshot) bool {
 		return false
 	}
 	if !current.Pipeline.MonotonicAfter(previous.Pipeline) || !networkAdvances(previous.Network, current.Network) ||
+		!current.WheelLatency.MonotonicAfter(previous.WheelLatency) ||
 		!telemetry.RDPSessionsMonotonicAfter(previous.RDPSessions, current.RDPSessions) {
 		return false
 	}
@@ -253,8 +258,9 @@ func (p *processPerformance) snapshot(now time.Time) VMPerformance {
 		State: "live", SampledAt: &received, Connections: current.Connections,
 		Encoder: current.Encoder, FramesSent: current.FramesSent, PayloadBytes: current.PayloadBytes,
 		Pipeline: pipelinePerformance(previous, current), Network: networkPerformance(previous, current),
-		VCPUStats:   vcpuPerformance(previous, current),
-		RDPSessions: cloneRDPSessionEvents(current.RDPSessions),
+		VCPUStats:    vcpuPerformance(previous, current),
+		WheelLatency: cloneWheelLatency(current.WheelLatency),
+		RDPSessions:  cloneRDPSessionEvents(current.RDPSessions),
 	}
 	result.MemoryStats = memoryPerformance(previous, current, result.VCPUStats)
 	if now.Sub(received) > performanceStaleAfter {
@@ -297,4 +303,18 @@ func performanceMean(total, count uint64) *float64 {
 	value := float64(total) / float64(count) / 1e6
 
 	return &value
+}
+
+func cloneWheelLatency(w *telemetry.WheelLatencySnapshot) *telemetry.WheelLatencySnapshot {
+	if w == nil {
+		return nil
+	}
+	out := *w
+	for _, stats := range []*telemetry.WheelLatencyStats{&out.Changed, &out.Substantial} {
+		if stats.P50Ms != nil {
+			stats.P50Ms, stats.P95Ms = new(*stats.P50Ms), new(*stats.P95Ms)
+		}
+	}
+
+	return &out
 }

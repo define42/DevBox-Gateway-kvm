@@ -92,15 +92,10 @@ func (d *framebuffer) flushPixels(
 			copy(d.frame[dst:dst+rect.Dx()*4], pix[src:src+rect.Dx()*4])
 		}
 	}
-	d.seq++
 	if full {
-		d.markFrameDamageLocked(nil)
-	} else {
-		d.markFrameDamageLocked(damage)
+		damage = nil
 	}
-	d.publishInputGeometry(width, height)
-	close(d.changed)
-	d.changed = make(chan struct{})
+	d.publishFrameLocked(damage)
 
 	return nil
 }
@@ -174,6 +169,7 @@ func (d *framebuffer) copyFrameChanges(frame *displayFrame, force bool) []image.
 		}
 	}
 	frame.width, frame.height, frame.seq = d.width, d.height, d.seq
+	frame.publishedAt = d.publishedAt
 	if damage == nil {
 		return []image.Rectangle{}
 	}
@@ -250,7 +246,7 @@ func (d *framebuffer) readFrameChanges(
 	if err := consume(img, d.frameBGRX, damage); err != nil {
 		return nil, err
 	}
-	*frame = displayFrame{width: d.width, height: d.height, seq: d.seq}
+	*frame = displayFrame{width: d.width, height: d.height, seq: d.seq, publishedAt: d.publishedAt}
 
 	return damage, nil
 }

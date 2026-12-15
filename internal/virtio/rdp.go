@@ -492,17 +492,17 @@ func (d *RDPDisplay) serveConn(conn net.Conn, trace *rdpBackendTrace) (serveErr 
 	}
 	trace.observe(rdpStageSessionRead)
 
-	interaction := newRDPInteraction()
+	viewer := &rdpViewer{
+		interaction: newRDPInteraction(), telemetry: d.telemetry.Connect(), refresh: make(chan struct{}, 1),
+	}
 	decoder := rdp.InputDecoder{AllowRelativePointer: session.RelativePointerSupported()}
 	defer func() { d.dispatchInput(session, decoder.ReleaseAll()) }()
-	refresh := make(chan struct{}, 1)
 	stop := make(chan struct{})
 	writerDone := make(chan error, 2)
 	writers := 1
 	completedWriters := 0
-	var suppressed atomic.Bool
 	go func() {
-		err := d.writeFrames(conn, session, stop, refresh, &suppressed, interaction)
+		err := d.writeFrames(conn, session, stop, viewer)
 		writerDone <- rdpFrameTerminalError(session, err)
 		_ = session.Close()
 	}()
@@ -539,23 +539,13 @@ func (d *RDPDisplay) serveConn(conn net.Conn, trace *rdpBackendTrace) (serveErr 
 
 			return readErr
 		}
-		if !fastPath && len(data) >= 18 && binary.LittleEndian.Uint16(data[2:])&15 == 7 {
-			switch data[14] {
-			case 33: // Refresh Rect: a complete repaint is always a valid response.
-				requestRDPRefresh(refresh)
-			case 35: // Suppress Output (minimized client).
-				if len(data) >= 22 {
-					suppressed.Store(data[18] == 0)
-					if data[18] == 1 {
-						requestRDPRefresh(refresh)
-					}
-				}
-			}
-		}
 		if !fastPath && (len(data) < 18 || data[14] != 28) {
+			viewer.displayControl(data)
+
 			continue
 		}
 
+		received := d.telemetry.Begin()
 		events, err := decoder.Decode(data, fastPath)
 		if err != nil {
 			return withRDPBackendStage(rdpStageSessionRead, err)
@@ -566,7 +556,7 @@ func (d *RDPDisplay) serveConn(conn net.Conn, trace *rdpBackendTrace) (serveErr 
 			log.Printf("rdp: relative mouse input active")
 			relativePointerLogged = true
 		}
-		interaction.observe(events)
+		viewer.observeInput(session, received, events)
 		d.dispatchInput(session, events)
 	}
 }
@@ -610,6 +600,51 @@ func (d *RDPDisplay) writeAudio(session *rdp.Session, stop <-chan struct{}) erro
 	}
 }
 
+// The packet reader and frame writer share one viewer's pacing and latency
+// state. Another viewer's frame must never complete this viewer's input.
+type rdpViewer struct {
+	interaction *rdpInteraction
+	telemetry   *telemetry.Connection
+	refresh     chan struct{}
+	suppressed  atomic.Bool
+}
+
+func (v *rdpViewer) observeInput(session *rdp.Session, received time.Time, events []rdp.InputEvent) {
+	steps := v.interaction.observe(events)
+	if steps == 0 {
+		return
+	}
+	if v.suppressed.Load() || !session.GraphicsReady() || !session.DisplayReady() {
+		v.interaction.resetWheel()
+
+		return
+	}
+	v.telemetry.WheelInput(received, steps)
+}
+
+func (v *rdpViewer) displayControl(data []byte) {
+	if len(data) < 18 || binary.LittleEndian.Uint16(data[2:])&15 != 7 {
+		return
+	}
+	switch data[14] {
+	case 33: // Refresh Rect: a complete repaint is always a valid response.
+	case 35: // Suppress Output (minimized client).
+		if len(data) < 22 || data[18] > 1 {
+			return
+		}
+		v.suppressed.Store(data[18] == 0)
+		if data[18] == 0 {
+			v.interaction.resetWheel()
+			v.telemetry.ResetWheel()
+
+			return
+		}
+	default:
+		return
+	}
+	requestRDPRefresh(v.refresh)
+}
+
 func requestRDPRefresh(refresh chan<- struct{}) {
 	select {
 	case refresh <- struct{}{}:
@@ -618,20 +653,21 @@ func requestRDPRefresh(refresh chan<- struct{}) {
 }
 
 func (d *RDPDisplay) writeFrames(
-	conn net.Conn, session *rdp.Session,
-	stop, refresh <-chan struct{}, suppressed *atomic.Bool, interaction *rdpInteraction,
+	conn net.Conn, session *rdp.Session, stop <-chan struct{}, viewer *rdpViewer,
 ) error {
 	width, height := session.Size()
 	bitmap, err := rdp.NewBitmapEncoder(width, height, session.BitsPerPixel)
 	if err != nil {
+		viewer.telemetry.Close()
+
 		return err
 	}
 	writer := &rdpFrameWriter{
 		session: session, bitmap: bitmap, width: width, height: height, force: true,
 		h264QP:      &d.h264QP,
-		interaction: interaction,
+		interaction: viewer.interaction,
 		stats: rdpFrameStats{
-			enabled: d.stats, peer: conn.RemoteAddr().String(), telemetry: d.telemetry.Connect(),
+			enabled: d.stats, peer: conn.RemoteAddr().String(), telemetry: viewer.telemetry,
 		},
 	}
 	writer.stats.start = writer.stats.begin()
@@ -640,7 +676,7 @@ func (d *RDPDisplay) writeFrames(
 	timer.Stop()
 	defer timer.Stop()
 	graphicsChanged := session.GraphicsChanged()
-	interactionChanged := interaction.notification()
+	interactionChanged := viewer.interaction.notification()
 	displayChanged := session.DisplayChanged()
 	resizeRequests := session.ResizeRequests()
 	resizeTimer := time.NewTimer(time.Hour)
@@ -680,7 +716,7 @@ func (d *RDPDisplay) writeFrames(
 		}
 		changed, published := d.frameChanged(writer.sequence, writer.force)
 		var paced <-chan time.Time
-		pendingFrame := changed && session.DisplayReady() && !suppressed.Load()
+		pendingFrame := changed && session.DisplayReady() && !viewer.suppressed.Load()
 		ackBlocked := pendingFrame && writer.graphics && !session.GraphicsCanSend()
 		writer.stats.waiting(ackBlocked, writer.frameDeadline())
 		if pendingFrame && !ackBlocked {
@@ -699,7 +735,7 @@ func (d *RDPDisplay) writeFrames(
 			return nil
 		case <-d.done:
 			return nil
-		case <-refresh:
+		case <-viewer.refresh:
 			writer.force = true
 		case <-published:
 		case <-graphicsChanged:
@@ -828,7 +864,7 @@ func (w *rdpFrameWriter) updateGraphics(conn net.Conn) bool {
 func (w *rdpFrameWriter) frameInterval() time.Duration {
 	if w.graphics {
 		frameRate := rdpBaseFrameRate
-		if w.interaction.active() || w.motion.active() {
+		if w.interaction.fast(w.motion.wheelAllowed()) || w.motion.active() {
 			frameRate = avc.FrameRate
 		}
 		base := time.Second / time.Duration(frameRate)
@@ -854,6 +890,8 @@ func (w *rdpFrameWriter) frameDeadline() time.Time {
 
 func (w *rdpFrameWriter) close() {
 	w.motion = rdpMotion{}
+	w.interaction.resetWheel()
+	w.stats.telemetry.ResetWheel()
 	if w.avc != nil {
 		w.avc.Close()
 		w.avc = nil
@@ -969,15 +1007,7 @@ func (w *rdpFrameWriter) writeGraphics(display *framebuffer) (bool, error) {
 	data, err := w.avc.EncodePrepared()
 	source := image.Rect(0, 0, w.frame.width, w.frame.height)
 
-	sent, err := w.writeAVC(data, err, source, damage, force)
-	// Unchanged captures also advance the reader's sequence. Count only
-	// delivered changes, excluding empty payloads and forced refreshes.
-	if err == nil && sent && !force && len(data) != 0 {
-		changed, total := w.avc.ChangedBlocks()
-		w.motion.observe(w.lastFrame, changed, total)
-	}
-
-	return sent, err
+	return w.writeAVC(data, err, source, damage, force)
 }
 
 func (w *rdpFrameWriter) writeAVC(
@@ -1005,12 +1035,26 @@ func (w *rdpFrameWriter) writeAVC(
 
 	start := w.stats.begin()
 	sent, err := w.session.WriteAVC420Damage(data, regions)
+	sentAt := time.Now()
 	w.stats.written(w.stats.elapsed(start))
 	if sent {
 		w.stats.sent(len(data))
 	}
+	if sent && err == nil && !force {
+		w.observeAVCSend(sentAt)
+	}
 
 	return sent, err
+}
+
+// Only successful, non-refresh writes with real pixel changes can complete
+// a wheel observation. Unchanged captures still advance the reader sequence.
+func (w *rdpFrameWriter) observeAVCSend(sentAt time.Time) {
+	changed, total := w.avc.ChangedBlocks()
+	w.motion.observe(w.lastFrame, sentAt, changed, total)
+	if changed > 0 {
+		w.stats.telemetry.WheelFrame(w.frame.publishedAt, sentAt, substantialChange(changed, total))
+	}
 }
 
 func (d *RDPDisplay) dispatchInput(session *rdp.Session, events []rdp.InputEvent) {

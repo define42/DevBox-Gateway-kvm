@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/define42/DevBox-Gateway-kvm/internal/telemetry"
 )
 
 type perfReportTestBackend struct {
@@ -156,6 +158,10 @@ func TestPerfSchemaPrivacyAndDownload(t *testing.T) {
 				Network: &VMNetworkPerformance{
 					SentBytes: 12000, ReceivedBytes: 3000, SentMbps: &sentMbps, ReceivedMbps: &receivedMbps,
 				},
+				WheelLatency: &telemetry.WheelLatencySnapshot{
+					Changed:     telemetry.WheelLatencyStats{Samples: 4, Merged: 3, P50Ms: new(12.5), P95Ms: new(21.0)},
+					Substantial: telemetry.WheelLatencyStats{Timeouts: 2},
+				},
 				Pipeline: &VMPipelinePerformance{
 					CaptureMs: &write, ConvertMs: &encode, OutstandingACKs: 2,
 				},
@@ -188,7 +194,11 @@ func TestPerfSchemaPrivacyAndDownload(t *testing.T) {
 				"cpuPercent", "residentBytes", "guestMemoryBytes", "vcpus", "vcpuStats", "memoryStats",
 				"requestedEncoder", "rdpProfile",
 				"connections", "encoder", "framesSent", "framesPerSecond", "payloadBytes", "payloadBytesPerSecond",
-				"encodeMs", "writeMs", "ackMs", "pipeline", "network")
+				"encodeMs", "writeMs", "ackMs", "pipeline", "network", "wheelLatency")
+			wheel := checkPerfJSONKeys(t, performance["wheelLatency"], "changed", "substantial")
+			for _, metric := range wheel {
+				checkPerfJSONKeys(t, metric, "p50Ms", "p95Ms", "samples", "merged", "timeouts")
+			}
 			var cpus []json.RawMessage
 			if err := json.Unmarshal(performance["vcpuStats"], &cpus); err != nil || len(cpus) != 2 {
 				t.Fatalf("unexpected vCPU statistics: %v, %v", cpus, err)

@@ -13,13 +13,14 @@ function fixture() {
     "connections", "encoder", "frames", "fps", "encode", "write", "ack",
     "rdp-download", "rdp-upload", "data-sent", "data-received",
     "vcpu-note", "vcpu-tables", "vcpu-rows", "vcpu-details", "vcpu-memory",
+    "wheel-note", "wheel-stats", "wheel-rows",
     "memory-stats", "memory-table", "memory-note", "mapped", "huge-page-share",
     "pages-4k", "pages-2m", "pages-1g", "host-minor", "host-major", "kvm-faults", "kvm-fixed", "tlb-flushes",
   ].map((name) => [name, {
     textContent: "", className: "", attributes: {},
     setAttribute(key, value) { this.attributes[key] = value; },
   }]));
-  for (const name of ["vcpu-rows", "vcpu-details", "vcpu-memory"]) {
+  for (const name of ["vcpu-rows", "vcpu-details", "vcpu-memory", "wheel-rows"]) {
     Object.assign(nodes[name], {
       rows: [],
       ownerDocument: { createElement: (tag) => ({ tag }) },
@@ -250,6 +251,81 @@ test("invalid memory counts, rates and percentages clear prior measurements and 
     assert.equal(f.nodes.status.textContent, "Unavailable");
     assert.equal(f.nodes.mapped.textContent, "—");
     assert.equal(f.nodes["memory-stats"].hidden, true);
+    assert.equal(f.timers.size, 1);
+    f.panel.close();
+  }
+});
+
+const wheelLatency = {
+  changed: { p50Ms: 16.25, p95Ms: 48, samples: 1234, merged: 25, timeouts: 0 },
+  substantial: { p50Ms: null, p95Ms: null, samples: 0, merged: 1290, timeouts: 5 },
+};
+
+test("wheel latency shows each frame threshold, keeping missing percentiles distinct from zero", async () => {
+  const f = fixture();
+  const body = f.nodes["wheel-rows"];
+  const rows = () => body.rows.map(r => r.cells.map(cell => cell.textContent));
+  f.panel.open(row());
+  assert.equal(f.nodes["wheel-note"].textContent, "Not sampled");
+  reply(f.requests[0], sample({ wheelLatency }));
+  await settled();
+  assert.equal(f.nodes["wheel-stats"].hidden, false);
+  assert.equal(f.nodes["wheel-note"].hidden, true);
+  assert.equal(body.rows[0].cells[0].scope, "row");
+  assert.deepEqual(rows(), [
+    ["Changed", "16.3", "48", "1,234", "25", "0"],
+    ["Substantial", "—", "—", "0", "1,290", "5"],
+  ]);
+  f.tick();
+  reply(f.requests[1], sample({ wheelLatency: {
+    changed: { p50Ms: 0, p95Ms: 0.02, samples: 1400, merged: 26, timeouts: 1 },
+    substantial: { p50Ms: 36.2, p95Ms: 1000, samples: 111, merged: 1301, timeouts: 15 },
+  } }));
+  await settled();
+  assert.deepEqual(rows(), [
+    ["Changed", "0", "<0.1", "1,400", "26", "1"],
+    ["Substantial", "36.2", "1,000", "111", "1,301", "15"],
+  ]);
+  f.panel.close();
+  assert.equal(body.rows.length, 0);
+  assert.equal(f.nodes["wheel-stats"].hidden, true);
+});
+
+test("older workers and stale samples clear wheel latency without losing other live measurements", async () => {
+  for (const overrides of [{}, { wheelLatency: null }, { state: "stale", wheelLatency }]) {
+    const f = fixture();
+    f.panel.open(row());
+    reply(f.requests[0], sample({ wheelLatency }));
+    await settled();
+    assert.equal(f.nodes["wheel-rows"].rows.length, 2);
+    f.tick();
+    reply(f.requests[1], sample(overrides));
+    await settled();
+    assert.equal(f.nodes["wheel-rows"].rows.length, 0);
+    assert.equal(f.nodes["wheel-stats"].hidden, true);
+    assert.equal(f.nodes["wheel-note"].hidden, false);
+    assert.equal(f.nodes["wheel-note"].textContent, "Unavailable");
+    assert.equal(f.nodes.ack.textContent, overrides.state === "stale" ? "Unavailable" : "8 ms");
+    f.panel.close();
+  }
+});
+
+test("invalid wheel latency counts or percentiles clear previous measurements and retry", async () => {
+  for (const invalid of [
+    [], {}, { ...wheelLatency, substantial: null },
+    ...[{ samples: 0 }, { merged: -1 }, { samples: 1.5 }, { timeouts: Number.MAX_SAFE_INTEGER + 1 },
+      { p50Ms: -1 }, { p95Ms: 1001 }, { p50Ms: 49 }, { p95Ms: "48" }, { p50Ms: null }, { p95Ms: NaN },
+    ].map(fields => ({ ...wheelLatency, changed: { ...wheelLatency.changed, ...fields } })),
+  ]) {
+    const f = fixture();
+    f.panel.open(row());
+    reply(f.requests[0], sample({ wheelLatency }));
+    await settled();
+    f.tick();
+    reply(f.requests[1], sample({ wheelLatency: invalid }));
+    await settled();
+    assert.equal(f.nodes.status.textContent, "Unavailable");
+    assert.equal(f.nodes["wheel-rows"].rows.length, 0);
     assert.equal(f.timers.size, 1);
     f.panel.close();
   }
@@ -525,6 +601,8 @@ test("dashboard markup wires the accessible, progressively enhanced performance 
   assert.match(html, /id="performance-modal"[^>]*hidden aria-hidden="true"/);
   assert.match(html, /role="dialog" aria-modal="true" aria-labelledby="performance-title" aria-describedby="performance-description" tabindex="-1"/);
   assert.match(html, /id="performance-status" role="status" aria-live="polite" aria-atomic="true"/);
+  assert.match(html, /aria-labelledby="performance-wheel-title" aria-describedby="performance-wheel-description"/);
+  assert.match(html, /<th scope="col">P50 \(ms\)<\/th><th scope="col">P95 \(ms\)<\/th>/);
   assert.match(html, /<noscript>[\s\S]*Enable JavaScript to view live DevBox performance/);
   assert.match(html, /<dt>RDP download<\/dt><dd id="performance-rdp-download">[\s\S]*?VM → client/);
   assert.match(html, /<dt>RDP upload<\/dt><dd id="performance-rdp-upload">[\s\S]*?Client → VM/);

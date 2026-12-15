@@ -75,8 +75,8 @@ func TestRDPInteractionRecognizesDrag(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				interaction := newRDPInteraction()
 				interaction.observe(test.events)
-				if interaction.active() != test.active {
-					t.Fatalf("active = %v, want %v", interaction.active(), test.active)
+				if interaction.fast(true) != test.active {
+					t.Fatalf("active = %v, want %v", interaction.fast(true), test.active)
 				}
 				assertRDPInteractionWake(t, interaction, test.active)
 			})
@@ -111,16 +111,16 @@ func TestRDPInteractionTimeoutAndRenewal(t *testing.T) {
 				interaction.observe([]rdp.InputEvent{test.event})
 				assertRDPInteractionWake(t, interaction, false)
 				time.Sleep(rdpDragTimeout - 100*time.Millisecond - time.Nanosecond)
-				if !interaction.active() {
+				if !interaction.fast(true) {
 					t.Fatal("drag expired before its deadline")
 				}
 				time.Sleep(time.Nanosecond)
-				if interaction.active() != test.renew {
-					t.Fatalf("active at original deadline = %v, want %v", interaction.active(), test.renew)
+				if interaction.fast(true) != test.renew {
+					t.Fatalf("active at original deadline = %v, want %v", interaction.fast(true), test.renew)
 				}
 				if test.renew {
 					time.Sleep(100 * time.Millisecond)
-					if interaction.active() {
+					if interaction.fast(true) {
 						t.Fatal("renewed drag did not expire")
 					}
 				}
@@ -135,18 +135,19 @@ func TestRDPInteractionReleaseAndIsolation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		first, second := newRDPInteraction(), newRDPInteraction()
 		var absent *rdpInteraction
-		if absent.active() || absent.notification() != nil {
+		absent.resetWheel()
+		if absent.fast(true) || absent.notification() != nil {
 			t.Fatal("absent interaction must remain inactive without a notification channel")
 		}
 		drag := []rdp.InputEvent{{Kind: rdp.InputRelativePointer, DX: 1, Buttons: 1}}
 		first.observe(drag)
-		if second.active() {
+		if second.fast(true) {
 			t.Fatal("drag changed another connection")
 		}
 		assertRDPInteractionWake(t, second, false)
 		assertRDPInteractionWake(t, first, true)
 		first.observe([]rdp.InputEvent{{Kind: rdp.InputRelativePointer}})
-		if first.active() {
+		if first.fast(true) {
 			t.Fatal("release did not clear drag pacing")
 		}
 		assertRDPInteractionWake(t, first, true)
@@ -159,6 +160,79 @@ func TestRDPInteractionReleaseAndIsolation(t *testing.T) {
 		first.observe(drag)
 		assertRDPInteractionWake(t, first, true)
 		assertRDPInteractionWake(t, first, false)
+	})
+}
+
+func TestRDPWheelStepsAndBurstTiming(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := newRDPInteraction()
+		if got := a.observe([]rdp.InputEvent{
+			{Kind: rdp.InputKey, Buttons: 8},
+			{Kind: rdp.InputPointer, Buttons: 1 | 8},
+			{Kind: rdp.InputRelativePointer, Buttons: 2 | 16},
+			{Kind: rdp.InputPointer, Buttons: 4 | 8},
+		}); got != 0 || a.fast(true) {
+			t.Fatalf("unexpected wheel steps with other input: %d", got)
+		}
+		assertRDPInteractionWake(t, a, false)
+
+		steps := []rdp.InputEvent{
+			{Kind: rdp.InputPointer, Buttons: 8},
+			{Kind: rdp.InputPointer},
+			{Kind: rdp.InputRelativePointer, Buttons: 16},
+			{Kind: rdp.InputRelativePointer},
+		}
+		if got := a.observe(steps); got != 2 || !a.fast(true) || a.fast(false) {
+			t.Fatalf("wheel steps = %d, want two steps and one conditional boost", got)
+		}
+		assertRDPInteractionWake(t, a, true)
+		time.Sleep(220*time.Millisecond - time.Nanosecond)
+		if !a.fast(true) {
+			t.Fatal("wheel boost expired early")
+		}
+		if got := a.observe(steps); got != 2 {
+			t.Fatalf("continued wheel steps = %d, want 2", got)
+		}
+		time.Sleep(time.Nanosecond)
+		if a.fast(true) {
+			t.Fatal("continued scrolling extended the boost")
+		}
+		time.Sleep(500*time.Millisecond - time.Nanosecond)
+		a.observe(steps)
+		if a.fast(true) {
+			t.Fatal("a gap of exactly 500 ms started a new burst")
+		}
+		assertRDPInteractionWake(t, a, false)
+		time.Sleep(500*time.Millisecond + time.Nanosecond)
+		a.observe(steps[2:])
+		if !a.fast(true) {
+			t.Fatal("first relative step after a pause did not start a new burst")
+		}
+		assertRDPInteractionWake(t, a, true)
+	})
+}
+
+func TestRDPWheelPacingRechecksPendingDeadline(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		display, writer, timer := newRDPInteractionWriter(t)
+		initial := writer.lastFrame
+		time.Sleep(5 * time.Millisecond)
+		assertRDPPendingFrame(t, display, writer, timer, initial.Add(time.Second/30))
+		writer.interaction.observe([]rdp.InputEvent{
+			{Kind: rdp.InputPointer, Buttons: 16}, {Kind: rdp.InputPointer},
+		})
+		assertRDPInteractionWake(t, writer.interaction, true)
+		deadline := initial.Add(time.Second / 60)
+		assertRDPPendingFrame(t, display, writer, timer, deadline)
+		<-timer.C
+		if _, err := writer.writeWhenReady(display, timer); err != nil {
+			t.Fatal(err)
+		}
+		if writer.lastFrame != deadline {
+			t.Fatal("wheel did not advance the pending capture to the fast deadline")
+		}
 	})
 }
 

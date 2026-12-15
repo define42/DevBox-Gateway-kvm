@@ -30,7 +30,7 @@
     const statuses = {
       stopped: ["Stopped", "secondary", "This DevBox is stopped. Runtime measurements are unavailable."],
       starting: ["Starting", "secondary", "Waiting for the new VM process to produce a sample."],
-      live: ["Live", "success", "Measurements describe this VM process. Rates and timings cover the latest sampling interval."],
+      live: ["Live", "success", "Measurements describe this VM process. Rates cover the latest sampling interval."],
       stale: ["Stale", "warning", "The last sample is out of date. Measurements are hidden until a fresh sample arrives."],
       unavailable: ["Unavailable", "secondary", "Performance measurements are unavailable. This panel will retry automatically."],
     };
@@ -55,6 +55,7 @@
     function clear(label = "Loading", message = "Waiting for a performance sample.") {
       for (const name of metrics) text(name, "Not sampled");
       renderCPUsAndMemory(null, null, "Not sampled");
+      renderWheelLatency(null, "Not sampled");
       text("sampled-at", "Not sampled");
       status(label, "secondary", message);
     }
@@ -106,6 +107,19 @@
           }
         }
       }
+      const wheel = sample.wheelLatency;
+      if (wheel != null) {
+        for (const stats of [wheel.changed, wheel.substantial]) {
+          if (!stats || !count(stats.samples) || !count(stats.merged) || !count(stats.timeouts)) {
+            throw new Error("Invalid wheel latency counts");
+          }
+          const { samples, p50Ms, p95Ms } = stats;
+          const valid = samples === 0
+            ? p50Ms === null && p95Ms === null
+            : finite(p50Ms) && finite(p95Ms) && p50Ms <= p95Ms && p95Ms <= 1000;
+          if (!valid) throw new Error("Invalid wheel latency percentiles");
+        }
+      }
       if (sample.network !== undefined && sample.network !== null) {
         const network = sample.network;
         if (typeof network !== "object" || Array.isArray(network) ||
@@ -129,6 +143,35 @@
       return format(value, unit);
     }
 
+    function renderRows(body, stats, columns, labels) {
+      if (!stats || body.rows.length !== stats.length) body.replaceChildren();
+      if (!stats) return;
+      for (const [index, values] of stats.entries()) {
+        let row = body.rows[index];
+        if (!row) {
+          row = body.insertRow();
+          const header = body.ownerDocument.createElement("th");
+          header.scope = "row";
+          header.textContent = labels ? labels[index] : String(values.id);
+          row.append(header);
+          columns.forEach(() => row.insertCell());
+        }
+        columns.forEach((field, i) => {
+          const label = measurement(values[field], field);
+          const cell = row.cells[i + 1];
+          if (cell.textContent !== label) cell.textContent = label;
+        });
+      }
+    }
+
+    function renderWheelLatency(wheel, note = "Unavailable") {
+      nodes["wheel-stats"].hidden = !wheel;
+      nodes["wheel-note"].hidden = Boolean(wheel);
+      text("wheel-note", note);
+      renderRows(nodes["wheel-rows"], wheel && [wheel.changed, wheel.substantial],
+        ["p50Ms", "p95Ms", "samples", "merged", "timeouts"], ["Changed", "Substantial"]);
+    }
+
     function renderCPUsAndMemory(cpus, memory, note = "Unavailable") {
       nodes["vcpu-tables"].hidden = !cpus;
       nodes["vcpu-note"].hidden = Boolean(cpus);
@@ -141,26 +184,8 @@
       for (const [name, field] of Object.entries(memoryMetrics)) text(name, measurement(memory?.[field], field));
 
       for (const [name, columns] of Object.entries(vcpuColumns)) {
-        const body = nodes[name];
         const stats = name === "vcpu-memory" && !byCPU ? null : cpus;
-        if (!stats || body.rows.length !== stats.length) body.replaceChildren();
-        if (!stats) continue;
-        for (const cpu of stats) {
-          let row = body.rows[cpu.id];
-          if (!row) {
-            row = body.insertRow();
-            const header = body.ownerDocument.createElement("th");
-            header.scope = "row";
-            header.textContent = String(cpu.id);
-            row.append(header);
-            columns.forEach(() => row.insertCell());
-          }
-          columns.forEach((field, i) => {
-            const label = measurement(cpu[field], field);
-            const cell = row.cells[i + 1];
-            if (cell.textContent !== label) cell.textContent = label;
-          });
-        }
+        renderRows(nodes[name], stats, columns);
       }
     }
 
@@ -190,6 +215,7 @@
       status(...statuses[sample.state]);
       text("sampled-at", sample.sampledAt === null ? "Not sampled" : new Date(sample.sampledAt).toLocaleString());
       text("guest-memory", bytes(sample.guestMemoryBytes));
+      renderWheelLatency(sample.state === "live" ? sample.wheelLatency : null);
       if (sample.state !== "live") {
         renderCPUsAndMemory(null, null);
         for (const name of metrics) if (name !== "guest-memory") text(name, "Unavailable");
@@ -313,6 +339,7 @@
     "connections", "encoder", "frames", "fps", "encode", "write", "ack",
     "rdp-download", "rdp-upload", "data-sent", "data-received",
     "vcpu-note", "vcpu-tables", "vcpu-rows", "vcpu-details", "vcpu-memory",
+    "wheel-note", "wheel-stats", "wheel-rows",
     "memory-note", "memory-stats", "memory-table", ...Object.keys(memoryMetrics),
   ].map((name) => [name, document.getElementById("performance-" + name)]));
   const vmPerformance = createPerformancePanel({

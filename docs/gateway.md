@@ -195,8 +195,9 @@ required.
 
 The authenticated `GET /perf` endpoint exports an owner-scoped JSON report for
 diagnosis, with the active encoder, configured vCPUs, a fixed pacing
-label, CPU/RSS, frame and payload rates, RDP bandwidth and transfer totals, and
-encoding/write/ACK timings. Each current worker can also expose its four latest
+label, CPU/RSS, frame and payload rates, RDP bandwidth and transfer totals,
+encoding/write/ACK timings and [wheel latency](performance.md#wheel-latency).
+Each current worker can also expose its four latest
 terminal RDP session records as `VMPerformance.rdpSessions`. A record contains a
 worker-local `sequence`, UTC `timestamp`, last `stage`, `outcome`, sanitized
 `error`, and `durationMs`, plus an optional fixed `reason` for dynamic-channel
@@ -273,9 +274,10 @@ certificate; it contains neither a password nor a `public mode` setting.
 
 The guest console accepts one RDP connection at a time. Managed VMs enable H.264,
 with bitmap fallback for clients without AVC420 support. AVC420 pacing adapts
-automatically. The normal 30 FPS ceiling can rise to 60 FPS during left-button
-dragging or sustained screen motion when processing time and client feedback
-allow. Bitmap fallback stays capped at 30 FPS.
+automatically. The normal 30 FPS ceiling can rise to 60 FPS when scrolling
+starts, during left-button dragging or during sustained motion. Processing
+time and client feedback can limit delivery. Bitmap fallback stays at 30 FPS
+or below.
 Display H.264 encoding uses four slices; the codec can use fewer for very small
 pictures. The cap is applied before copying the framebuffer for encoding,
 converting colors, and invoking the full-picture H.264 codec.

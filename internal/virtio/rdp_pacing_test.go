@@ -33,7 +33,7 @@ func TestRDPAdaptiveMotion(t *testing.T) {
 		}
 		for i := range 12 {
 			w.lastFrame = time.Now()
-			w.motion.observe(w.lastFrame, 250, 4000)
+			w.motion.observe(w.lastFrame, time.Now(), 250, 4000)
 			if i < 5 {
 				check(base)
 			} else {
@@ -46,7 +46,7 @@ func TestRDPAdaptiveMotion(t *testing.T) {
 		check(fast)
 		time.Sleep(200 * time.Millisecond)
 		check(base)
-		w.motion.observe(time.Now(), 4000, 4000)
+		w.motion.observe(time.Now(), time.Now(), 4000, 4000)
 		check(base)
 	})
 }
@@ -60,6 +60,7 @@ func TestRDPMotionRequiresSustainedChangesAndHeadroom(t *testing.T) {
 	}{
 		{"small area", 249, 4000, time.Second / 30, 0},
 		{"tiny surface", 1, 1, time.Second / 30, 0},
+		{"missing size", 4, 0, time.Second / 30, 0},
 		{"slow publication", 4000, 4000, time.Second / 20, 0},
 		{"slow processing", 4000, 4000, time.Second / 30, 15 * time.Millisecond},
 	} {
@@ -70,7 +71,7 @@ func TestRDPMotionRequiresSustainedChangesAndHeadroom(t *testing.T) {
 				for range 24 {
 					start := time.Now()
 					time.Sleep(tt.work)
-					motion.observe(start, tt.changed, tt.total)
+					motion.observe(start, time.Now(), tt.changed, tt.total)
 					if motion.active() {
 						t.Fatal("unexpected fast pacing")
 					}
@@ -81,6 +82,46 @@ func TestRDPMotionRequiresSustainedChangesAndHeadroom(t *testing.T) {
 	}
 }
 
+func TestRDPWheelCooldownPreservesDragAndMotion(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := &rdpFrameWriter{graphics: true, interaction: newRDPInteraction()}
+		w.interaction.observe([]rdp.InputEvent{{Kind: rdp.InputPointer, Buttons: 8}})
+		frame := func(work time.Duration, changed int) {
+			start := time.Now()
+			time.Sleep(work)
+			w.motion.observe(start, time.Now(), changed, 64)
+		}
+		const budget = 12500 * time.Microsecond
+		frame(budget, 1)
+		if w.frameInterval() != time.Second/60 {
+			t.Fatal("frame at budget suppressed wheel pacing")
+		}
+		frame(budget+time.Nanosecond, 1)
+		slow := time.Now()
+		if w.frameInterval() != time.Second/30 {
+			t.Fatal("slow small update did not suppress wheel pacing")
+		}
+		w.interaction.observe([]rdp.InputEvent{{Kind: rdp.InputRelativePointer, DX: 1, Buttons: 1}})
+		if w.frameInterval() != time.Second/60 {
+			t.Fatal("wheel cooldown suppressed dragging")
+		}
+		w.interaction.observe([]rdp.InputEvent{{Kind: rdp.InputRelativePointer}})
+		for range 6 {
+			frame(time.Millisecond, 4)
+			time.Sleep(time.Second/30 - time.Millisecond)
+		}
+		time.Sleep(time.Until(slow.Add(250*time.Millisecond - time.Nanosecond)))
+		if w.motion.wheelAllowed() || w.frameInterval() != time.Second/60 {
+			t.Fatal("wheel cooldown ended early or suppressed sustained motion")
+		}
+		time.Sleep(time.Nanosecond)
+		if !w.motion.wheelAllowed() {
+			t.Fatal("wheel cooldown did not expire")
+		}
+	})
+}
+
 func TestRDPMotionBacksOffAndRecovers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -89,7 +130,7 @@ func TestRDPMotionBacksOffAndRecovers(t *testing.T) {
 			for range 12 {
 				start := time.Now()
 				time.Sleep(work)
-				motion.observe(start, 4000, 4000)
+				motion.observe(start, time.Now(), 4000, 4000)
 				time.Sleep(time.Second/30 - work)
 			}
 		}
@@ -106,7 +147,7 @@ func TestRDPMotionBacksOffAndRecovers(t *testing.T) {
 				work = 25 * time.Millisecond
 			}
 			time.Sleep(work)
-			motion.observe(start, 4000, 4000)
+			motion.observe(start, time.Now(), 4000, 4000)
 			time.Sleep(max(0, time.Second/60-work))
 		}
 		if motion.active() {
@@ -122,21 +163,24 @@ func TestRDPMotionBacksOffAndRecovers(t *testing.T) {
 func TestRDPFrameIntervals(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name               string
-		graphics, dragging bool
-		want               time.Duration
+		name     string
+		graphics bool
+		buttons  uint8
+		want     time.Duration
 	}{
 		{name: "normal AVC", graphics: true, want: time.Second / 30},
-		{name: "drag AVC", graphics: true, dragging: true, want: time.Second / 60},
+		{name: "drag AVC", graphics: true, buttons: 1, want: time.Second / 60},
+		{name: "wheel AVC", graphics: true, buttons: 8, want: time.Second / 60},
 		{name: "normal bitmap", want: time.Second / 30},
-		{name: "drag bitmap", dragging: true, want: time.Second / 30},
+		{name: "drag bitmap", buttons: 1, want: time.Second / 30},
+		{name: "wheel bitmap", buttons: 16, want: time.Second / 30},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				interaction := newRDPInteraction()
-				if test.dragging {
-					interaction.observe([]rdp.InputEvent{{Kind: rdp.InputRelativePointer, DX: 1, Buttons: 1}})
+				if test.buttons != 0 {
+					interaction.observe([]rdp.InputEvent{{Kind: rdp.InputRelativePointer, DX: 1, Buttons: test.buttons}})
 				}
 				writer := &rdpFrameWriter{interaction: interaction, graphics: test.graphics, session: &rdp.Session{}}
 				if got := writer.frameInterval(); got != test.want {
@@ -254,21 +298,33 @@ func TestRDPBoundsCaptureAndEncoding(t *testing.T) {
 
 func TestRDPResizeRetainsPacing(t *testing.T) {
 	t.Parallel()
-	writer := &rdpFrameWriter{
-		session: &rdp.Session{Width: 128, Height: 128, BitsPerPixel: 32},
-		width:   64, height: 64, graphics: true,
-		motion: rdpMotion{until: time.Now().Add(time.Hour)},
-	}
-	defer writer.close()
-	if err := writer.updateSize(); err != nil {
-		t.Fatal(err)
-	}
-	if got := writer.frameInterval(); got != time.Second/30 {
-		t.Fatalf("resize changed base interval: %v", got)
-	}
-	// A later AVC session must not inherit motion from before fallback.
-	writer.motion.until = time.Now().Add(time.Hour)
-	if !writer.updateGraphics(nil) || writer.frameInterval() != time.Second/30 || writer.motion.active() {
-		t.Fatal("bitmap fallback retained motion pacing")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		writer := &rdpFrameWriter{
+			session: &rdp.Session{Width: 128, Height: 128, BitsPerPixel: 32},
+			width:   64, height: 64, graphics: true,
+			motion:      rdpMotion{until: time.Now().Add(time.Hour)},
+			interaction: newRDPInteraction(),
+		}
+		defer writer.close()
+		step := []rdp.InputEvent{{Kind: rdp.InputPointer, Buttons: 8}}
+		writer.interaction.observe(step)
+		if err := writer.updateSize(); err != nil {
+			t.Fatal(err)
+		}
+		if got := writer.frameInterval(); got != time.Second/30 {
+			t.Fatalf("resize changed base interval: %v", got)
+		}
+		writer.interaction.observe(step)
+		if !writer.interaction.fast(true) {
+			t.Fatal("wheel burst before resize prevented a new boost")
+		}
+		// A later AVC session must not inherit motion or wheel activity from before fallback.
+		writer.motion.until = time.Now().Add(time.Hour)
+		if !writer.updateGraphics(nil) || writer.frameInterval() != time.Second/30 || writer.motion.active() {
+			t.Fatal("bitmap fallback retained motion pacing")
+		}
+		if writer.interaction.fast(true) {
+			t.Fatal("bitmap fallback retained wheel pacing")
+		}
+	})
 }
