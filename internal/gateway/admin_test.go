@@ -299,7 +299,7 @@ func TestAdminCanUploadFirstImage(t *testing.T) {
 		strings.Contains(body, `id="create-button" type="submit" disabled`) {
 		t.Fatalf("first upload did not enable creation: %d %s", result.Code, body)
 	}
-	form := url.Values{"csrf": {sess.csrf}, "name": {"first"}, "image": {"custom"}}
+	form := desktopForm(sess.csrf, "first", "custom", "desktop passphrase")
 	result = webRequest(s, http.MethodPost, "/vms", raw, form)
 	if result.Code != http.StatusSeeOther || backend.selected != "custom" || backend.owner != "alice" {
 		t.Fatalf("first image was not used for creation: %d %q %q", result.Code, backend.selected, backend.owner)
@@ -314,7 +314,7 @@ func TestImageSelectionAndAdminLink(t *testing.T) {
 		!strings.Contains(result.Body.String(), `href="/admin"`) {
 		t.Fatal("dashboard lacks image selection or admin link")
 	}
-	form := url.Values{"csrf": {sess.csrf}, "name": {"work"}, "image": {"custom"}}
+	form := desktopForm(sess.csrf, "work", "custom", "desktop passphrase")
 	result = webRequest(s, http.MethodPost, "/vms", raw, form)
 	if result.Code != http.StatusSeeOther || backend.selected != "custom" || backend.owner != "alice" {
 		t.Fatalf("image selection lost: %d %q %q", result.Code, backend.selected, backend.owner)

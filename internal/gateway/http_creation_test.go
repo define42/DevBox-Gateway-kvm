@@ -13,6 +13,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/tredoe/osutil/user/crypt/sha512_crypt"
 )
 
 type progressTestBackend struct {
@@ -26,9 +28,17 @@ func (b *progressTestBackend) CreateWithProgress(
 	return b.create(ctx, owner, name, hash, imageID, report)
 }
 
+func desktopForm(csrf, name, image, password string) url.Values {
+	return url.Values{
+		"csrf": {csrf}, "name": {name}, "image": {image},
+		"guest_password": {password}, "guest_password_confirm": {password},
+	}
+}
+
 func creationRequest(t *testing.T, raw, csrf string) *http.Request {
 	t.Helper()
-	form := url.Values{"csrf": {csrf}, "name": {"progress-test"}, "image": {"selected"}, "owner": {"bob"}}
+	form := desktopForm(csrf, "progress-test", "selected", "desktop passphrase")
+	form.Set("owner", "bob")
 	r := httptest.NewRequest(http.MethodPost, "https://gateway.test/vms", strings.NewReader(form.Encode()))
 	r.RemoteAddr = "127.0.0.1:45678"
 	r.Header.Set("Origin", "https://gateway.test")
@@ -50,7 +60,8 @@ func TestCreationProgressStreamsBeforeCompletion(t *testing.T) {
 	s.config.Backend = &progressTestBackend{webBackend: base, create: func(
 		ctx context.Context, owner, name, hash, imageID string, report func(CreateProgress),
 	) (VM, error) {
-		if owner != "alice" || name != "progress-test" || hash != sess.passwordHash || imageID != "selected" {
+		if owner != "alice" || name != "progress-test" || imageID != "selected" ||
+			sha512_crypt.New().Verify(hash, []byte("desktop passphrase")) != nil {
 			return VM{}, ErrAuthentication
 		}
 		report(CreateProgress{Phase: "copying", CopiedBytes: 42, TotalBytes: 100})

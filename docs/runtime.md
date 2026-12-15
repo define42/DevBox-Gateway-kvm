@@ -377,7 +377,8 @@ xfreerdp /path/to/desktop.rdp
 ```
 
 The executable may be called `xfreerdp3`. Enter your current gateway password
-when prompted, then sign in to Linux using the guest account. Download a fresh
+at the RDP prompt. At the Linux login screen, use your guest account and the
+separate password you set in **Create DevBox**. Download a fresh
 file when reconnecting. The gateway checks the routing grant, account credentials,
 and VM ownership before granting console access; see the
 [gateway authentication flow](gateway.md). The file enables client-side CredSSP

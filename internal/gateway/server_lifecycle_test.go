@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net"
 	"net/netip"
@@ -97,10 +98,10 @@ func TestServerMaintenanceAndShutdownRevokeSessions(t *testing.T) {
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if expiredCtx.Err() == nil || expiring.passwordHash != "" {
+		if expiredCtx.Err() == nil || expiring.loginPasswordTag != [sha256.Size]byte{} {
 			t.Fatal("maintenance did not revoke expired session credentials and leases")
 		}
-		if liveCtx.Err() != nil || live.passwordHash != "live-secret" {
+		if liveCtx.Err() != nil || live.loginPasswordTag != loginPasswordTag(liveToken, "live-secret") {
 			t.Fatal("maintenance revoked an unexpired session")
 		}
 		s.store.mu.Lock()
@@ -119,7 +120,7 @@ func TestServerMaintenanceAndShutdownRevokeSessions(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if liveCtx.Err() == nil || live.passwordHash != "" {
+		if liveCtx.Err() == nil || live.loginPasswordTag != [sha256.Size]byte{} {
 			t.Fatal("shutdown retained session credentials or an active lease")
 		}
 		if len(s.store.sessions) != 0 || len(s.store.grants) != 0 || !s.draining {

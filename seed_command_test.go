@@ -71,6 +71,7 @@ func TestAuthUserRejectsInvalidInput(t *testing.T) {
 		{name: "unknown flag", args: []string{"-unknown"}},
 		{name: "invalid password", args: []string{"-password-stdin"}},
 		{name: "invalid username", args: []string{"-user", "../invalid"}},
+		{name: "root user", args: []string{"-user", "root"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

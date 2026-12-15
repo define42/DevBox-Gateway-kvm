@@ -135,7 +135,7 @@ func webFixture(t *testing.T) (*Server, *webBackend, string, browserSession) {
 		store:     newSessionStore(),
 		authSlots: make(chan struct{}, 8),
 	}
-	raw, err := s.newSession("alice", "127.0.0.1", "$6$rounds=100000$test$hash")
+	raw, err := s.newSession("alice", "127.0.0.1", "test-password")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestOriginAndSessionIPCannotBeSpoofed(t *testing.T) {
 	}
 }
 
-func TestLoginHashesPasswordAndIssuesSecureSession(t *testing.T) {
+func TestLoginAndCreationUseSeparatePasswords(t *testing.T) {
 	t.Parallel()
 	s, b, _, _ := webFixture(t)
 	s.config.Authenticator = testAuthenticator(func(_ context.Context, username, password string) (string, error) {
@@ -353,33 +353,28 @@ func TestLoginHashesPasswordAndIssuesSecureSession(t *testing.T) {
 	if rdp.Code != http.StatusOK || !strings.Contains(rdp.Body.String(), "username:s:alice.login\r\n") {
 		t.Fatal("download did not retain the authenticated LDAP login name")
 	}
-	if !strings.HasPrefix(
-		sess.passwordHash,
-		"$6$rounds=100000$",
-	) ||
-		sha512_crypt.New().Verify(
-			sess.passwordHash,
-			[]byte(
-				"test-password",
-			),
-		) != nil {
-		t.Fatal("guest password hash missing or incorrect")
+	s.config.Authenticator = testAuthenticator(func(context.Context, string, string) (string, error) {
+		t.Fatal("VM creation sent a password back to the gateway authenticator")
+
+		return "", ErrAuthentication
+	})
+	form := desktopForm(sess.csrf, "new-work", "", "test-password")
+	rejected := webRequest(s, http.MethodPost, "/vms", cookie.Value, form)
+	if rejected.Code != http.StatusBadRequest || b.passwordHash != "" ||
+		!strings.Contains(rejected.Body.String(), "different from your gateway password") {
+		t.Fatal("VM creation did not reject reuse of the login password")
 	}
-	created := webRequest(
-		s,
-		http.MethodPost,
-		"/vms",
-		cookie.Value,
-		url.Values{
-			"csrf":  {sess.csrf},
-			"name":  {"new-work"},
-			"owner": {"bob"},
-		},
-	)
-	if created.Code != 303 || b.owner != "alice" || b.passwordHash != sess.passwordHash {
+
+	form = desktopForm(sess.csrf, "new-work", "", "distinct guest passphrase")
+	form.Set("owner", "bob")
+	created := webRequest(s, http.MethodPost, "/vms", cookie.Value, form)
+	if created.Code != http.StatusSeeOther || b.owner != "alice" ||
+		!strings.HasPrefix(b.passwordHash, "$6$rounds=100000$") ||
+		sha512_crypt.New().Verify(b.passwordHash, []byte("distinct guest passphrase")) != nil ||
+		sha512_crypt.New().Verify(b.passwordHash, []byte("test-password")) == nil {
 		t.Fatalf("incorrect create identity/hash: code=%d owner=%s", created.Code, b.owner)
 	}
-	if strings.Contains(w.Body.String(), "test-password") || r.PostForm.Get("password") != "" {
+	if strings.Contains(w.Body.String(), "test-password") || r.PostForm.Has("password") || r.Form.Has("password") {
 		t.Fatal("password retained in response or form")
 	}
 }

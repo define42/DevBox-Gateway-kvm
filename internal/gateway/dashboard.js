@@ -309,10 +309,24 @@
     return { open, close, update, visibilityChanged };
   }
 
+  function guestPasswordsMatch(form) {
+    const confirmation = form.elements.guest_password_confirm;
+    if (form.elements.guest_password.value === confirmation.value) return true;
+    confirmation.setCustomValidity("DevBox passwords must match.");
+    confirmation.reportValidity();
+    confirmation.setCustomValidity("");
+    return false;
+  }
+
+  function clearGuestPassword(form) {
+    form.elements.guest_password.value = "";
+    form.elements.guest_password_confirm.value = "";
+  }
+
   // The controller can be exercised with Node's built-in test runner without
   // adding browser packages or exposing a frontend API in the running page.
   if (typeof document === "undefined") {
-    if (typeof module !== "undefined") module.exports = { createPerformancePanel };
+    if (typeof module !== "undefined") module.exports = { createPerformancePanel, guestPasswordsMatch, clearGuestPassword };
     return;
   }
 
@@ -367,6 +381,7 @@
     if (!modal || creationActive) return;
     const performanceVM = modal.id === "performance-modal" ? modal.dataset.vmId : null;
     if (modal.id === "performance-modal") vmPerformance.close();
+    if (modal.id === "create-modal") clearGuestPassword(createForm);
     modal.hidden = true;
     modal.setAttribute("aria-hidden", "true");
     modal = null;
@@ -684,7 +699,10 @@
     event.preventDefault();
     if (pending) return;
     const action = form.dataset.vmAction;
+    if (action === "create" && !guestPasswordsMatch(form)) return;
     const body = new URLSearchParams(new FormData(form));
+    // Keep the name and image on failure, but never leave a submitted password in the dialog.
+    if (action === "create") clearGuestPassword(form);
     const progress = {
       create: "Preparing DevBox...", start: "Starting DevBox...", stop: "Shutting down DevBox...",
       delete: "Removing DevBox...", rdp: "Preparing RDP connection...",
@@ -722,7 +740,7 @@
         download.click();
         download.remove();
         window.setTimeout(() => URL.revokeObjectURL(objectURL), 60000);
-        notice("RDP file downloaded. Open it within two minutes and keep this page signed in. Keep the username in the file unchanged; sign in with your DevBox account inside the desktop.", "success");
+        notice("RDP file downloaded. Open it within two minutes and keep this page signed in. In Remote Desktop, keep the supplied username and enter your gateway password. At the desktop sign-in screen, use your DevBox password.", "success");
       } else {
         const mediaType = (response.headers.get("Content-Type") || "").split(";", 1)[0].trim().toLowerCase();
         if (action === "create" && mediaType === "application/x-ndjson") {

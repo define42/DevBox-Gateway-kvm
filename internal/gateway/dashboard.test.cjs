@@ -5,7 +5,47 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
-const { createPerformancePanel } = require("./dashboard.js");
+const { createPerformancePanel, guestPasswordsMatch, clearGuestPassword } = require("./dashboard.js");
+
+test("DevBox passwords must match exactly and can be corrected before submission", () => {
+  const errors = [];
+  const confirmation = {
+    value: "my new passphrase",
+    setCustomValidity(message) { this.message = message; },
+    reportValidity() { errors.push(this.message); },
+  };
+  const form = { elements: {
+    name: { value: "workstation" }, image: { value: "chosen-image" },
+    guest_password: { value: "my new passphrase " }, guest_password_confirm: confirmation,
+  } };
+  assert.equal(guestPasswordsMatch(form), false);
+  assert.deepEqual(errors, ["DevBox passwords must match."]);
+  assert.equal(confirmation.message, "");
+  confirmation.value = form.elements.guest_password.value;
+  assert.equal(guestPasswordsMatch(form), true);
+
+  clearGuestPassword(form);
+  assert.equal(form.elements.guest_password.value, "");
+  assert.equal(confirmation.value, "");
+  assert.equal(form.elements.name.value, "workstation");
+  assert.equal(form.elements.image.value, "chosen-image");
+});
+
+test("both creation forms require a separate guest password and confirmation", () => {
+  const html = readFileSync(path.join(__dirname, "dashboard.html"), "utf8");
+  const fields = html.match(/{{define "guest-password-fields"}}([\s\S]*?){{end}}/)[1];
+  for (const name of ["guest_password", "guest_password_confirm"]) {
+    const input = fields.match(new RegExp('<input[^>]*name="' + name + '"[^>]*>'))[0];
+    assert.match(input, /type="password"/);
+    assert.match(input, /autocomplete="new-password"/);
+    assert.match(input, /minlength="12"/);
+    assert.match(input, /required/);
+    assert.doesNotMatch(input, /value=/);
+  }
+  assert.match(fields, /different from your gateway password/);
+  assert.match(html, /<noscript>[\s\S]*{{template "guest-password-fields" "fallback"}}[\s\S]*<\/noscript>/);
+  assert.match(html, /id="create-form"[\s\S]*{{template "guest-password-fields" "vm"}}/);
+});
 
 function fixture() {
   const nodes = Object.fromEntries([

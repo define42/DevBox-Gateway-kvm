@@ -52,13 +52,19 @@ func validPasswordHash(hash string) bool {
 	return err == nil && rounds >= 1000 && rounds <= 999999999
 }
 
+// ValidDesktopUsername reports whether a gateway account can own a non-root
+// Linux desktop account. Username validation does not require a guest password.
+func ValidDesktopUsername(username string) bool {
+	return validOwner(username) && username != "root"
+}
+
 // DesktopSeed provisions a password-protected desktop account without guest
 // XRDP. The caller supplies a salted SHA-512 crypt hash and a persistent instance
 // ID; neither credentials nor instance identity are generated implicitly.
 // The seed keeps root locked, disables SSH password login, and configures DHCP
 // for Ethernet interfaces with either predictable en* or traditional eth* names.
 func DesktopSeed(username, passwordHash, hostname, instanceID, keyboard string) (cloudinit.Seed, error) {
-	if !validOwner(username) || username == "root" || !validPasswordHash(passwordHash) ||
+	if !ValidDesktopUsername(username) || !validPasswordHash(passwordHash) ||
 		!seedValidDNSName(hostname) || !seedValidInstanceID(instanceID) {
 		return cloudinit.Seed{}, fmt.Errorf("invalid desktop account, hostname, instance ID or password hash: %w", ErrInvalid)
 	}

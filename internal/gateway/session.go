@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,10 +21,12 @@ const (
 )
 
 type browserSession struct {
-	owner, login, clientIP, csrf, passwordHash string
-	IsAdmin                                    bool
-	expires                                    time.Time
-	connections                                map[*connectionLease]struct{}
+	owner, login, clientIP, csrf string
+	loginPasswordTag             [sha256.Size]byte
+	guestChecks                  loginWindow
+	IsAdmin                      bool
+	expires                      time.Time
+	connections                  map[*connectionLease]struct{}
 }
 
 type connectionLease struct{ cancel context.CancelFunc }
@@ -95,17 +98,27 @@ func clientIP(address string) string {
 	return ip.Unmap().String()
 }
 
-func (s *Server) newSession(owner, ip, hash string) (string, error) {
-	return s.newIdentitySession(Identity{Username: owner}, ip, hash)
+// Only the browser has the random cookie key. The session store keeps its
+// digest and this session-specific equality tag, never a guest-compatible
+// hash of the gateway password.
+func loginPasswordTag(raw, password string) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, []byte(raw))
+	mac.Write([]byte(password))
+
+	return [sha256.Size]byte(mac.Sum(nil))
 }
 
-func (s *Server) newIdentitySession(identity Identity, ip, hash string) (string, error) {
-	return s.newLoginSession(identity, identity.Username, ip, hash)
+func (s *Server) newSession(owner, ip, loginPassword string) (string, error) {
+	return s.newIdentitySession(Identity{Username: owner}, ip, loginPassword)
+}
+
+func (s *Server) newIdentitySession(identity Identity, ip, loginPassword string) (string, error) {
+	return s.newLoginSession(identity, identity.Username, ip, loginPassword)
 }
 
 // newLoginSession retains the authenticated login name separately from the
 // directory's canonical VM owner, which need not be a valid LDAP bind identifier.
-func (s *Server) newLoginSession(identity Identity, login, ip, hash string) (string, error) {
+func (s *Server) newLoginSession(identity Identity, login, ip, loginPassword string) (string, error) {
 	if login == "" || len(login) > 128 || strings.ContainsAny(login, "\r\n\x00") {
 		return "", ErrInvalid
 	}
@@ -125,12 +138,12 @@ func (s *Server) newLoginSession(identity Identity, login, ip, hash string) (str
 		return "", fmt.Errorf("%w: too many active sessions", ErrConflict)
 	}
 	s.store.sessions[key] = &browserSession{
-		owner:        identity.Username,
-		login:        login,
-		IsAdmin:      identity.IsAdmin,
-		clientIP:     ip,
-		passwordHash: hash,
-		csrf:         csrf,
+		owner:            identity.Username,
+		login:            login,
+		IsAdmin:          identity.IsAdmin,
+		clientIP:         ip,
+		loginPasswordTag: loginPasswordTag(raw, loginPassword),
+		csrf:             csrf,
 		expires: time.Now().Add(
 			s.config.SessionTTL,
 		),
@@ -169,7 +182,7 @@ func (s *sessionStore) revokeLocked(key [sha256.Size]byte) {
 		for lease := range sess.connections {
 			lease.cancel()
 		}
-		sess.passwordHash = ""
+		clear(sess.loginPasswordTag[:])
 		delete(s.sessions, key)
 	}
 	for verifier, grant := range s.grants {
@@ -219,6 +232,24 @@ func (s *sessionStore) allowLogin(ip string) bool {
 	s.attempts[ip] = window
 
 	return window.count <= 10
+}
+
+// Bound password comparisons per session without spending the web/RDP
+// login budget shared by other clients on the same address.
+func (s *sessionStore) allowGuestPasswordCheck(key [sha256.Size]byte) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess := s.sessions[key]
+	now := time.Now()
+	if sess == nil || !now.Before(sess.expires) {
+		return false
+	}
+	if now.Sub(sess.guestChecks.start) >= time.Minute {
+		sess.guestChecks = loginWindow{start: now}
+	}
+	sess.guestChecks.count++
+
+	return sess.guestChecks.count <= 10
 }
 
 func (s *sessionStore) grant(key [sha256.Size]byte, vm string) (string, error) {

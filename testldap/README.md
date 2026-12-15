@@ -59,8 +59,11 @@ to each VM’s owner, even for administrators. A new gateway starts with an empt
 image catalog; sign in as `administrator` to upload the first template. Existing
 VMs retain independent disks if an uploaded image is removed. An optional default
 image configured with `-image` is protected from removal.
-New guests use the authenticated username and password at their graphical login.
-Existing guests retain their provisioned passwords and owners.
+
+Use the directory password in the browser and at the RDP client's prompt.
+In **Create DevBox**, enter and confirm a separate [guest password](../docs/gateway.md#create-and-connect-to-a-desktop).
+At the Linux login screen use your account name and that guest password.
+Existing guests retain their current passwords and owners.
 
 For the native workflow, `generate-cert.sh` creates a local certificate and private key in the ignored
 `.tls/` directory, with `localhost` and `127.0.0.1` as certificate names. Compose

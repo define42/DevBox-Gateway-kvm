@@ -41,7 +41,7 @@ func newDiskLimitHTTPFixture(t *testing.T) diskLimitHTTPFixture {
 	}
 	server.config.Backend = manager
 	raw, err := server.newIdentitySession(
-		Identity{Username: "alice", IsAdmin: true}, "127.0.0.1", managerTestPasswordHash(),
+		Identity{Username: "alice", IsAdmin: true}, "127.0.0.1", "test-password",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,8 @@ func testDiskLimitCreate(t *testing.T) {
 	fixture := newDiskLimitHTTPFixture(t)
 	growDiskForHTTPTest(t, fixture.manager.config.BaseImage)
 	result := webRequest(
-		fixture.server, http.MethodPost, "/vms", fixture.raw, diskLimitForm(fixture.csrf),
+		fixture.server, http.MethodPost, "/vms", fixture.raw,
+		desktopForm(fixture.csrf, "desktop", DefaultImageID, "desktop passphrase"),
 	)
 	assertDiskLimitHTTPResponse(t, result, http.StatusConflict)
 }
@@ -106,7 +107,7 @@ func testDiskLimitStreamCreate(t *testing.T) {
 	fixture := newDiskLimitHTTPFixture(t)
 	growDiskForHTTPTest(t, fixture.manager.config.BaseImage)
 	request := creationRequest(t, fixture.raw, fixture.csrf)
-	encoded := diskLimitForm(fixture.csrf).Encode()
+	encoded := desktopForm(fixture.csrf, "desktop", DefaultImageID, "desktop passphrase").Encode()
 	request.Body = io.NopCloser(strings.NewReader(encoded))
 	request.ContentLength = int64(len(encoded))
 	result := httptest.NewRecorder()
@@ -120,7 +121,7 @@ func testDiskLimitOwnerStart(t *testing.T) {
 	vm := oversizedManagerVM(t, fixture)
 	path := "/vms/" + vm.ID + "/start"
 	result := webRequest(
-		fixture.server, http.MethodPost, path, fixture.raw, diskLimitForm(fixture.csrf),
+		fixture.server, http.MethodPost, path, fixture.raw, url.Values{"csrf": {fixture.csrf}},
 	)
 	assertDiskLimitHTTPResponse(t, result, http.StatusConflict)
 }
@@ -131,13 +132,9 @@ func testDiskLimitAdminStart(t *testing.T) {
 	vm := oversizedManagerVM(t, fixture)
 	path := "/admin/vms/" + vm.ID + "/start"
 	result := webRequest(
-		fixture.server, http.MethodPost, path, fixture.raw, diskLimitForm(fixture.csrf),
+		fixture.server, http.MethodPost, path, fixture.raw, url.Values{"csrf": {fixture.csrf}},
 	)
 	assertDiskLimitHTTPResponse(t, result, http.StatusConflict)
-}
-
-func diskLimitForm(csrf string) url.Values {
-	return url.Values{"csrf": {csrf}, "name": {"desktop"}, "image": {DefaultImageID}}
 }
 
 func growDiskForHTTPTest(t *testing.T, path string) {
@@ -207,7 +204,7 @@ func TestChangedDiskHTTPRequests(t *testing.T) {
 			vm := createManagerVM(t, fixture.manager, "alice", "desktop")
 			growDiskForHTTPTest(t, filepath.Join(fixture.manager.directory(vm.ID), "disk.img"))
 			result := webRequest(fixture.server, http.MethodPost, prefix+vm.ID+"/start",
-				fixture.raw, diskLimitForm(fixture.csrf))
+				fixture.raw, url.Values{"csrf": {fixture.csrf}})
 			if result.Code != http.StatusConflict ||
 				!strings.Contains(result.Body.String(), "expected format and capacity") ||
 				strings.Contains(result.Body.String(), fixture.manager.config.DataDir) {

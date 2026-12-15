@@ -32,16 +32,11 @@ func runAuthUser(args []string, input io.Reader, output io.Writer) error {
 	if *path == "" {
 		return fmt.Errorf("-out is required: %w", errCommandUsage)
 	}
-	// DesktopSeed uses the same username validation as the manager and login path.
+	if !gateway.ValidDesktopUsername(*username) {
+		return fmt.Errorf("invalid desktop username: %w", gateway.ErrInvalid)
+	}
 	password, err := commandPassword(*stdin, input)
 	if err != nil {
-		return err
-	}
-	hash, err := gateway.GuestPasswordHash(password)
-	if err != nil {
-		return err
-	}
-	if _, err := gateway.DesktopSeed(*username, hash, "desktop", "validation", "us"); err != nil {
 		return err
 	}
 	bcryptHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)

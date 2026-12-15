@@ -101,9 +101,11 @@
                   <input type="hidden" name="csrf" value="{{.CSRF}}">
                   <div class="col-12 col-md-4"><label class="form-label" for="fallback-name">New DevBox Name</label><input class="form-control" id="fallback-name" name="name" pattern="[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" maxlength="63" required></div>
                   <div class="col-12 col-md-4"><label class="form-label" for="fallback-image">Base Image</label><select class="form-select" id="fallback-image" name="image" required>{{range .Images}}<option value="{{.ID}}" {{if .Default}}selected{{end}}>{{.Name}}</option>{{else}}<option value="">No base images available</option>{{end}}</select></div>
+                  <div class="col-12 col-md-4"><label class="form-label" for="fallback-username">Username</label><input class="form-control" id="fallback-username" value="{{.User}}" autocomplete="off" readonly></div>
+                  {{template "guest-password-fields" "fallback"}}
                   <div class="col-12 col-md-4 d-grid"><button class="btn btn-primary" type="submit" {{if not .Images}}disabled{{end}}>Create DevBox</button></div>
                 </form>
-                <p class="form-text">The DevBox account uses your gateway username and the password you used to sign in. Refresh this page to update the inventory.</p>
+                <p class="form-text">Refresh this page to update the inventory.</p>
               </section>
             </noscript>
           </div>
@@ -132,7 +134,7 @@
               <div class="col-12 col-md-6 col-lg-4"><label class="form-label" for="vm-name">New DevBox Name</label><input class="form-control" id="vm-name" name="name" autocomplete="off" pattern="[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" maxlength="63" title="Lowercase letters, numbers, and hyphens only. Must start/end with a letter or number. Max 63 characters." autocapitalize="none" spellcheck="false" required></div>
               <div class="col-12 col-md-6 col-lg-4"><label class="form-label" for="vm-base-image">Base Image</label><select class="form-select" id="vm-base-image" name="image" title="Disk image cloned for the new DevBox." required>{{range .Images}}<option value="{{.ID}}" {{if .Default}}selected{{end}}>{{.Name}}</option>{{else}}<option value="">No base images available</option>{{end}}</select></div>
               <div class="col-12 col-md-6 col-lg-4"><label class="form-label" for="vm-username">Username</label><input class="form-control" id="vm-username" value="{{.User}}" autocomplete="off" readonly></div>
-              <div class="col-12"><p class="form-text mb-0">The DevBox account is created with the password you used to sign in to this gateway.</p></div>
+              {{template "guest-password-fields" "vm"}}
               <div class="col-12 col-md-6 col-lg-4 d-grid align-self-end"><button class="btn btn-primary" id="create-button" type="submit" {{if not .Images}}disabled{{end}}><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Create DevBox</button></div>
             </form>
           </div>
@@ -291,3 +293,17 @@
     </div>
   </body>
 </html>
+
+{{define "guest-password-fields"}}
+  <div class="col-12 col-md-6">
+    <label class="form-label" for="{{.}}-guest-password">DevBox password</label>
+    <input class="form-control" id="{{.}}-guest-password" type="password" name="guest_password" autocomplete="new-password" minlength="12" maxlength="511" aria-describedby="{{.}}-guest-password-help" required>
+  </div>
+  <div class="col-12 col-md-6">
+    <label class="form-label" for="{{.}}-guest-password-confirm">Confirm DevBox password</label>
+    <input class="form-control" id="{{.}}-guest-password-confirm" type="password" name="guest_password_confirm" autocomplete="new-password" minlength="12" maxlength="511" aria-describedby="{{.}}-guest-password-help" required>
+  </div>
+  <div class="col-12">
+    <p class="form-text my-0" id="{{.}}-guest-password-help">Choose a password for this desktop only. It must be at least 12 characters and different from your gateway password.</p>
+  </div>
+{{end}}

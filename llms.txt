@@ -28,8 +28,11 @@
 
 - Managed desktops boot UEFI disks in separate worker processes. Each worker uses
   private writable disk and firmware-variable files, plus a read-only cloud-init
-  seed. The gateway
-  authenticates connections and proxies RDP to a private worker Unix socket.
+  seed. The gateway authenticates connections and proxies RDP to a private
+  worker Unix socket.
+- Browser and RDP sign-in use the current gateway password. Create DevBox
+  requires a separate guest password for Linux login and sudo. Existing VMs
+  retain their current guest passwords.
 - Starting managed desktops requires a delegated cgroup v2 memory hierarchy via
   VM_CGROUP_ROOT. The packaged systemd service creates private delegation
   automatically. KVM access alone is not sufficient.

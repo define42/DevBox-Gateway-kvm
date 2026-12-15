@@ -121,11 +121,14 @@ any DEFLATE- or Zstd-compressed clusters. VM creation becomes available once
 an administrator has uploaded a template.
 
 Then sign in as `johndoe` or `testuser` (also password **`dogood`**), select
-**Create DevBox**, and choose an uploaded image. See the
+**Create DevBox**, and choose an uploaded image. Enter and confirm a unique
+[guest password](gateway.md#create-and-connect-to-a-desktop) for Linux.
+Use your gateway password at the RDP client's prompt and your guest password
+at the Linux login screen. See the
 [sample desktop](../README.md#prepare-the-sample-desktop) and
 [image requirements](gateway.md#shared-base-images-and-administration) for
-compatible templates. These are public development credentials; the gateway is
-published only on host loopback by default, and LDAP has no published host port.
+compatible templates. The demo gateway credentials are public. The gateway
+is published only on host loopback by default, and LDAP has no published host port.
 
 Select **Performance** beside your desktop to view its host-process CPU/memory,
 active encoder, sent frames, and encoding/transport timings. The panel refreshes

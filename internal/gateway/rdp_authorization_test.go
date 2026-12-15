@@ -79,7 +79,7 @@ func TestRDPRequiresFreshCredentialsForTheGrantOwner(t *testing.T) {
 
 				return tc.identity, nil
 			})
-			// The fixture browser session predates this connection and has a stored guest password hash.
+			// The fixture browser session predates this connection. RDP must authenticate again.
 			s, _, cert, raw, _ := startGatewayWithAuthenticator(t, endpoint, auth)
 			key, _, _ := s.store.session(raw, "127.0.0.1")
 			token, err := s.store.grant(key, "mine")

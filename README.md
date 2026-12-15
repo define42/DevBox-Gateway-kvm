@@ -23,7 +23,7 @@ DevBox-Gateway's centralized `config.go` design.
 
 ```mermaid
 flowchart LR
-    Login["Sign in with LDAP"] --> Create["Create DevBox<br/>Choose an image"]
+    Login["Sign in with LDAP"] --> Create["Create DevBox<br/>Choose an image and set a guest password"]
     Create --> Start["Start the VM"]
     Start --> Download["Download .rdp file"]
     Download --> Desktop["Open in an RDP client<br/>Log in to Linux"]
@@ -187,7 +187,9 @@ for directory configuration and group membership.
    compatible `.qcow2` or `.qcow2.zst` desktop image. The gateway validates
    and prepares it for use.
 2. Sign in as a desktop user, select **Create DevBox**, enter a name, and choose
-   an uploaded image. The progress bar reports disk preparation and configuration.
+   an uploaded image. Enter and confirm a **DevBox password** for Linux. Use at
+   least 12 characters and choose a password different from your gateway password.
+   The progress bar reports disk preparation and configuration.
 3. Select **Start**. A **running** state means the RDP console is available;
    Linux and cloud-init may still be starting.
 4. Select **RDP**, then open the downloaded file in your client within two minutes.
@@ -195,12 +197,13 @@ for directory configuration and group membership.
    when the RDP client prompts for credentials. The profile leaves client-side
    CredSSP support enabled so Microsoft Remote Desktop can collect credentials,
    but the gateway selects TLS and does not implement server-side NLA.
-5. At the Linux graphical login, enter the username and password used to sign
-   in to the gateway when you created the VM.
+5. At the Linux graphical login, use the **Username** and **DevBox password**
+   from **Create DevBox**. Use that password for `sudo` too.
 
-Download a fresh RDP file when reconnecting. The file contains no account
-password, and later LDAP password changes do not update an existing guest's
-password automatically.
+Download a fresh RDP file when reconnecting. The file contains no passwords.
+Existing VMs keep their current Linux passwords after a gateway upgrade or
+LDAP password change. See [guest password guidance](docs/gateway.md#create-and-connect-to-a-desktop)
+for older desktops that share a password with LDAP.
 
 For FreeRDP, open the downloaded file directly:
 
@@ -393,10 +396,10 @@ must preserve raw TCP access and client source addresses.
 
 ### Provisioning and image compatibility
 
-Cloud-init configures the authenticated user's Linux account, password-protected
-sudo, keyboard layout, networking, and graphical boot. Root is locked and SSH
-password login is disabled. Existing guest accounts and passwords are not a live
-LDAP login integration; provisioning normally runs once per VM instance.
+Cloud-init configures the authenticated user's Linux account with the guest
+password chosen at VM creation. It also sets up password-protected sudo,
+keyboard layout, networking, and graphical boot. Root is locked and SSH
+password login is disabled. Provisioning normally runs once per VM instance.
 
 Use a standalone QCOW2 image with the required desktop software already installed.
 Images with backing files, encryption, external data files, or internal

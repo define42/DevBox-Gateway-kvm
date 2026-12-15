@@ -113,6 +113,11 @@ valid `VM_CGROUP_ROOT`:
 1. Sign in, select **Create DevBox**, enter a name, and choose a **Base Image**.
    Names use lowercase letters, digits, and interior hyphens, up to 63 characters.
    Names must be unique within your account.
+   Enter a **DevBox password** for the guest and repeat it in **Confirm DevBox
+   password**. It must contain at least 12 characters, fit within 511 UTF-8
+   bytes, and differ from the password you used to sign in to the gateway.
+   Blank passwords and control characters are rejected. Save a unique password
+   for each VM in your password manager.
 2. Wait for creation to finish. The dialog reports disk-copy progress, then
    configuration and finalization. A filesystem clone can complete immediately;
    reaching 100% copy progress does not by itself mean finalization has finished.
@@ -126,17 +131,24 @@ valid `VM_CGROUP_ROOT`:
    ./tools/freerdp/bin/xfreerdp /path/to/desktop.rdp
    ```
 
-5. At the guest's graphical login, use the account username and password used to
-   provision this desktop.
+5. At the guest's graphical login, use the **Username** and **DevBox password**
+   from **Create DevBox**. Use the same guest password when Linux prompts you
+   for `sudo`.
 
 Creation leaves the VM stopped. The dashboard refreshes status automatically.
 If the progress connection is interrupted, check the dashboard before retrying;
 creation may have finished before the browser lost its response.
 
 Each VM receives an independent clone of the selected image, a private firmware
-variables file, a NoCloud seed, and a private TLS identity. Existing VMs keep
-their owners and provisioned guest passwords. Renaming or changing a directory
-account does not migrate VM ownership or update an existing guest's password.
+variables file, a NoCloud seed, and a private TLS identity. Renaming a directory
+account does not migrate VM ownership. LDAP and Linux password changes are
+independent.
+
+**After an upgrade**, existing VMs keep their current Linux passwords. If an
+older VM still shares a password with LDAP, run `passwd` in the guest to set a
+unique Linux password and change the LDAP password separately. Changing a
+Linux password leaves the original hash in the provisioning seed and any
+backups. Keep those files private.
 
 Managed UEFI desktops display through virtio-gpu. Keyboard input uses PS/2;
 pointer input uses PS/2 during firmware boot and switches to an absolute
@@ -535,9 +547,13 @@ An empty admin-group setting disables administrator access. An account named
 `administrator` has no special privilege by name alone.
 
 Membership and roles are captured at login. Sign out and in after membership
-changes. New desktops use a salted SHA-512 crypt hash of the password supplied at
-login; plaintext LDAP passwords are not persisted. Existing guest passwords do
-not track subsequent directory changes.
+changes. The gateway does not derive guest credentials from the LDAP password.
+Each desktop gets its own guest password during [creation](#create-and-connect-to-a-desktop).
+To reject exact password reuse, the gateway keeps a comparison tag in memory
+for the lifetime of the browser session. The tag uses HMAC-SHA-256 keyed by
+the random session cookie. The gateway checks up to ten matching password
+and confirmation pairs per minute per session. It never sends a proposed guest
+password to the directory.
 
 `ldaps://` negotiates verified TLS immediately. `ldap://` upgrades with StartTLS.
 Use `LDAP_CA_FILE` for a private CA; otherwise system trust is used. The explicit
@@ -690,7 +706,7 @@ normally mode 0600. Only one gateway may own a state directory at a time.
 | `vms/<vm-id>/vm.json` | Persistent name, owner, state, and source-image identity. |
 | `vms/<vm-id>/disk.img` | Writable guest disk; the format follows the source despite the filename. |
 | `vms/<vm-id>/vars.fd` | Writable firmware settings for this VM. |
-| `vms/<vm-id>/seed.iso` | NoCloud provisioning, including the password hash. |
+| `vms/<vm-id>/seed.iso` | NoCloud provisioning, including the initial guest password hash. |
 | `vms/<vm-id>/rdp.crt`, `rdp.key` | Private VM-console TLS identity. |
 
 The `images` directory is created automatically and starts empty for a new
@@ -755,11 +771,11 @@ RDP grants are held in memory and do not survive a gateway restart.
 
 ## Cloud-init provisioning
 
-Gateway desktop creation automatically builds a per-VM NoCloud seed. On first
-boot, cloud-init sets the desktop password even if the image already contains
+Gateway desktop creation automatically builds a per-VM NoCloud seed with a
+salted SHA-512 crypt hash of the guest password supplied in **Create DevBox**.
+On first boot, cloud-init sets that password even if the image already contains
 the requested Linux account. Use an image that supports `users[].hashed_passwd`
 and keep directory usernames distinct from service accounts in the image.
-Later LDAP password changes do not update a provisioned VM.
 
 The seed configures password-protected sudo, locks root,
 disables SSH password login, stops and masks guest XRDP and the serial getty,

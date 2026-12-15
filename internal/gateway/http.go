@@ -260,6 +260,7 @@ func (s *Server) showLogin(w http.ResponseWriter, status int, message string) {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	password := takeFormSecret(r, "password")
 	cookie, err := r.Cookie(loginCookie)
 	if err != nil || !equalToken(cookie.Value, r.PostForm.Get("csrf")) {
 		s.showLogin(w, http.StatusForbidden, "Reload this page and sign in again.")
@@ -280,8 +281,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	username, password := r.PostForm.Get("username"), r.PostForm.Get("password")
-	defer func() { r.PostForm.Del("password"); r.Form.Del("password") }()
+	username := r.PostForm.Get("username")
 	if username == "" || len(username) > 128 || password == "" || len(password) > 1024 {
 		s.showLogin(w, http.StatusUnauthorized, "Check your username and password.")
 
@@ -312,11 +312,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	hash, err := GuestPasswordHash(password)
-	// Do not retain the submitted password in request form maps.
-	r.PostForm.Del("password")
-	r.Form.Del("password")
-	if err != nil || r.Context().Err() != nil {
+	if r.Context().Err() != nil {
 		s.showLogin(w, http.StatusServiceUnavailable, "Sign in is temporarily unavailable.")
 
 		return
@@ -329,7 +325,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if key, _, ok := s.requestSession(r); ok {
 		s.store.revoke(key)
 	}
-	token, err := s.newLoginSession(identity, username, ip, hash)
+	token, err := s.newLoginSession(identity, username, ip, password)
 	if err != nil {
 		s.showLogin(w, http.StatusServiceUnavailable, "Sign in is temporarily unavailable.")
 
@@ -447,7 +443,9 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createVM(w http.ResponseWriter, r *http.Request) {
-	_, sess, ok := s.requireSession(w, r)
+	password := takeFormSecret(r, "guest_password")
+	confirm := takeFormSecret(r, "guest_password_confirm")
+	key, sess, ok := s.requireSession(w, r)
 	if !ok {
 		return
 	}
@@ -461,6 +459,11 @@ func (s *Server) createVM(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+	hash, ok := s.creationPasswordHash(w, r, key, sess, password, confirm)
+	if !ok {
+		return
+	}
+	imageID := r.PostForm.Get("image")
 	ctx, cancel, err := s.creationContext(r.Context(), w)
 	if err != nil {
 		http.Error(w, "Cannot start desktop creation.", http.StatusInternalServerError)
@@ -470,17 +473,17 @@ func (s *Server) createVM(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if backend, supported := s.config.Backend.(CreationProgressBackend); supported &&
 		r.Header.Get("Accept") == creationProgressMediaType {
-		s.streamCreation(ctx, w, r, sess, name, backend)
+		s.streamCreation(ctx, w, sess.owner, name, hash, imageID, backend)
 
 		return
 	}
 
 	if images, supported := s.config.Backend.(ImageBackend); supported {
-		_, err = images.CreateWithImage(ctx, sess.owner, name, sess.passwordHash, r.PostForm.Get("image"))
-	} else if r.PostForm.Get("image") != "" {
+		_, err = images.CreateWithImage(ctx, sess.owner, name, hash, imageID)
+	} else if imageID != "" {
 		err = ErrInvalid
 	} else {
-		_, err = s.config.Backend.Create(ctx, sess.owner, name, sess.passwordHash)
+		_, err = s.config.Backend.Create(ctx, sess.owner, name, hash)
 	}
 	if err != nil {
 		status, message := backendError(err)

@@ -197,7 +197,7 @@ func TestAdmissionHTTPSPromotesCookieBeforeReadingForm(t *testing.T) {
 	if !ok {
 		t.Fatal("missing test session")
 	}
-	body := url.Values{"csrf": {sessionData.csrf}, "name": {"work"}}.Encode()
+	body := desktopForm(sessionData.csrf, "work", "", "desktop passphrase").Encode()
 	connection := dialAdmissionHTTPS(t, address, config)
 	headers := fmt.Sprintf("POST /vms HTTP/1.1\r\nHost: gateway.test\r\nOrigin: https://gateway.test\r\n"+
 		"Cookie: %s=%s\r\nContent-Type: application/x-www-form-urlencoded\r\n"+

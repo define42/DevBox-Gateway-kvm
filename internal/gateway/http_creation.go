@@ -19,7 +19,7 @@ type creationEvent struct {
 // reports real copy progress. A broken response cancels the in-flight operation.
 func (s *Server) streamCreation(
 	ctx context.Context,
-	w http.ResponseWriter, r *http.Request, sess browserSession, name string, backend CreationProgressBackend,
+	w http.ResponseWriter, owner, name, passwordHash, imageID string, backend CreationProgressBackend,
 ) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -61,7 +61,7 @@ func (s *Server) streamCreation(
 	if ctx.Err() != nil {
 		return
 	}
-	_, err := backend.CreateWithProgress(ctx, sess.owner, name, sess.passwordHash, r.PostForm.Get("image"),
+	_, err := backend.CreateWithProgress(ctx, owner, name, passwordHash, imageID,
 		func(progress CreateProgress) { send(creationEvent{CreateProgress: progress}) })
 	if err != nil {
 		_, message := backendError(err)

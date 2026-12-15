@@ -40,8 +40,10 @@ programmatically instead of exercising the downloaded profile's password dialog.
    [bitmap-only diagnostic instructions](runtime.md) for restart requirements.
 3. Configure a dedicated, non-administrator LDAP test account with the same
    username and password on both targets. Create one desktop owned by that
-   account on each gateway. Do not reuse the public development credentials or
-   a production account.
+   account on each gateway. Choose a separate guest password for each desktop
+   and use it to sign in to Linux during manual setup. Keep guest passwords
+   out of CI. Do not reuse the public development credentials or a production
+   account.
 4. Configure HTTPS URLs and the RDP public address with certificates trusted by
    Windows. Both hostname validation and the certificate chain must succeed;
    the test does not bypass certificate checks or accept certificate warnings.
@@ -119,7 +121,7 @@ Set these **environment secrets**:
 | Secret | Value |
 | --- | --- |
 | `RDP_TEST_USERNAME` | Dedicated non-administrator test account username |
-| `RDP_TEST_PASSWORD` | That account's password, valid on both targets |
+| `RDP_TEST_PASSWORD` | The test account's LDAP password for both gateways |
 
 The test logs in and obtains a fresh short-lived, single-use routing grant for
 each attempt. Never store a downloaded `.rdp` file as an Actions secret or
