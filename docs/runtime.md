@@ -521,6 +521,13 @@ Clients without AVC420 support receive bitmap updates. AVC420 uses lossy YUV
 4:2:0, so small colored text can appear softer than bitmap output. AVC444 is
 not implemented. Graphics encoding does not change console authentication.
 
+The encoder detects vertical scrolling automatically from the desktop pixels.
+When several samples agree on a shift of 48 to 320 pixels between frames,
+the encoder can reuse content from that distance above or below the current
+block. The negotiated picture size and H.264 level can reduce this range.
+Small movements, ambiguous matches and newly exposed rows use the ordinary
+motion search. Detection works with keyboard, touchpad and mouse scrolling.
+
 Set `H264_QP` (or `serve -h264-qp`) to control H.264 quantization. The default is
 `20`, the minimum is `0`, and the maximum is `51`, inclusive. Lower QP improves
 quality and increases traffic; higher QP compresses more and reduces quality.

@@ -323,6 +323,10 @@ func initInterNeighborCache(pEncCtx *sWelsEncCtx, pSlice *SSlice, pCurMb *SMB) {
 
 	SetMvWithinIntegerMvRange(kiMbWidth, kiMbHeight, kiMbX, kiMbY, pEncCtx.iMvRange, &pSlice.sMvStartMin,
 		&pSlice.sMvStartMax)
+	pSlice.scrollY = 0
+	if dy := pEncCtx.unchanged.scrollY; dy != 0 && unchangedReferenceValid(pEncCtx, pCurMb) {
+		pSlice.setScrollCandidate(dy, kiMbY, kiMbHeight)
+	}
 }
 
 func WelsMdI16x16(pFunc *SWelsFuncPtrList, pCurDqLayer *SDqLayer, pMbCache *SMbCache, iLambda int32) int32 {
@@ -883,6 +887,9 @@ func WelsMdP16x16(pFunc *SWelsFuncPtrList, pCurLayer *SDqLayer, pWelsMd *SWelsMD
 		}
 	}
 
+	if pSlice.scrollY != 0 {
+		pSlice.addScrollCandidate()
+	}
 	PredMv(&pMbCache.sMvComponents, 0, 4, 0, &pMe16x16.sMvp)
 	pFunc.pfMotionSearch[0](pFunc, pCurLayer, pMe16x16, pSlice)
 

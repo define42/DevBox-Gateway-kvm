@@ -131,6 +131,7 @@ type SSlice struct {
 	sMvStartMin SMVUnitXY
 	sMvStartMax SMVUnitXY
 	sMvc        [5]SMVUnitXY
+	scrollY     int16 // validated per macroblock, in integer pixels
 	uiMvcNum    uint8
 	sScaleShift uint8
 

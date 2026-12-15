@@ -84,9 +84,13 @@ C++ counterpart. The conventions are in [PORTING.md](PORTING.md).
   unchanged since the immediately preceding successfully encoded picture.
   Nil or an incorrect length disables hints; incorrect hints can hide real
   changes. A guarded fixed-QP, single-reference path can reuse previously
-  accepted zero-motion skipped blocks; unsupported configurations and blocks
-  use normal encoding. Hints may produce a different valid H.264 bitstream
-  from the C reference, so leave them nil when bit-exact output is required.
+  accepted zero-motion skipped blocks. With valid hints it also compares
+  samples from consecutive I420 luma planes to detect vertical scrolling.
+  A consistent shift supplies a candidate for the 16×16 motion search.
+  The encoder evaluates its cost against the usual predictors and never
+  skips a block solely because of a scroll match. Hints may produce a
+  different valid H.264 bitstream from the C reference, so leave them nil
+  when bit-exact output is required.
 * **Memory safety.** Where the C code would read or write out of bounds on
   corrupt input, the Go code takes the existing error path instead. These
   places are commented in the source.

@@ -135,7 +135,9 @@ func welsMotionEstimateIntegerFast(pFuncList *SWelsFuncPtrList, pMe *SWelsME, pS
 		pMe.sMv.iMvX = int16((iMvDx + mvpX) >> 2)
 		pMe.sMv.iMvY = int16((iMvDy + mvpY) >> 2)
 		if !CheckMvInRange(pMe.sMv, mvMin, mvMax) {
-			continue
+			// A clipped scroll candidate can be exactly on the upper edge.
+			// The center cannot move without evaluating another diamond.
+			break
 		}
 		common.SadFourPtr(w, h, enc, encStride, (*byte)(unsafe.Add(refBase, iRefMbOff)), refStride, sads)
 

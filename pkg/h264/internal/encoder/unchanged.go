@@ -12,7 +12,8 @@ import (
 // never retained after EncodeFrame returns.
 type unchangedFrameState struct {
 	macroblocks []bool
-	changed     int // false entries in macroblocks
+	changed     int   // false entries in macroblocks
+	scrollY     int16 // integer-pixel search candidate for this picture only
 	reference   *SPicture
 	frameNum    int32
 	poc         int32
@@ -58,7 +59,7 @@ func unchangedConfiguration(param *SWelsSvcCodingParam) bool {
 }
 
 func (s *unchangedFrameState) begin(ctx *sWelsEncCtx, source *api.SSourcePicture) {
-	s.macroblocks, s.changed = nil, 0
+	s.macroblocks, s.changed, s.scrollY = nil, 0, 0
 	s.reuseDestination = nil
 	s.codingStamp = 0
 	if source == nil || !unchangedConfiguration(ctx.pSvcParam) {
@@ -135,7 +136,7 @@ func (s *unchangedFrameState) finish(
 	output *api.SFrameBSInfo,
 	success bool,
 ) {
-	s.macroblocks = nil
+	s.macroblocks, s.scrollY = nil, 0
 	s.reuseDestination = nil
 	if !success || source == nil || output == nil || !unchangedConfiguration(ctx.pSvcParam) {
 		*s = unchangedFrameState{}

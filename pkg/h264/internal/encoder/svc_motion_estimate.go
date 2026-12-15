@@ -274,7 +274,9 @@ func WelsDiamondSearch(pFuncList *SWelsFuncPtrList, pMe *SWelsME, pSlice *SSlice
 		pMe.sMv.iMvX = int16((iMvDx + int32(pMe.sMvp.iMvX)) >> 2)
 		pMe.sMv.iMvY = int16((iMvDy + int32(pMe.sMvp.iMvY)) >> 2)
 		if !CheckMvInRange(pMe.sMv, ksMvStartMin, ksMvStartMax) {
-			continue
+			// A clipped scroll candidate can be exactly on the upper edge.
+			// The center cannot move without evaluating another diamond.
+			break
 		}
 		pSad(kpEncMb, kiEncMbOff, kiStrideEnc, pRefMb, iRefMbOff, kiStrideRef, iSadCosts)
 

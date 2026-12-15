@@ -1455,6 +1455,14 @@ func GetMvMvdRange(pParam *SWelsSvcCodingParam, iMvRange *int32, iMvdRange *int3
 	*iMvdRange = common.WELS_MIN(*iMvdRange, iFixMvdRange)
 }
 
+// Each QP row has a zero-motion entry and a symmetric range in quarter pixels.
+func (ctx *sWelsEncCtx) initMvdCosts(pixelRange int32) {
+	ctx.iMvdCostTableSize = pixelRange * 4
+	ctx.iMvdCostTableStride = 2*ctx.iMvdCostTableSize + 1
+	ctx.pMvdCostTable = make([]uint16, 52*ctx.iMvdCostTableStride)
+	MvdCostInit(ctx.pMvdCostTable, ctx.iMvdCostTableStride)
+}
+
 // RequestMemorySvc requests the specific memory for SVC.
 // Returns 0 on success, otherwise none 0 for failed.
 func RequestMemorySvc(ppCtx **sWelsEncCtx, pExistingParasetList *SExistingParasetList) int32 {
@@ -1663,14 +1671,7 @@ func RequestMemorySvc(ppCtx **sWelsEncCtx, pExistingParasetList *SExistingParase
 
 	iMvdRange := int32(0)
 	GetMvMvdRange(pParam, &(*ppCtx).iMvRange, &iMvdRange)
-	kuiMvdInterTableSize := uint32(iMvdRange << 2)            //intepel*4=qpel
-	kuiMvdInterTableStride := 1 + (kuiMvdInterTableSize << 1) //qpel_mv_range*2=(+/-);
-	kuiMvdCacheAlignedSize := kuiMvdInterTableStride          // in uint16_t entries (C: * sizeof (uint16_t) bytes)
-
-	(*ppCtx).iMvdCostTableSize = int32(kuiMvdInterTableSize)
-	(*ppCtx).iMvdCostTableStride = int32(kuiMvdInterTableStride)
-	(*ppCtx).pMvdCostTable = make([]uint16, 52*kuiMvdCacheAlignedSize)
-	MvdCostInit((*ppCtx).pMvdCostTable, int32(kuiMvdInterTableStride)) //should put to a better place?
+	(*ppCtx).initMvdCosts(iMvdRange)
 
 	if (*ppCtx).ppRefPicListExt[0] != nil && (*ppCtx).ppRefPicListExt[0].pRef[0] != nil {
 		(*ppCtx).pDecPic = (*ppCtx).ppRefPicListExt[0].pRef[0]

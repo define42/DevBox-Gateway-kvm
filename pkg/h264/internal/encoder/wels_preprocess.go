@@ -706,6 +706,9 @@ func (p *CWelsPreProcess) VaaCalculation(pVaaInfo *SVAAFrameInfo, pCurPicture *S
 		calc_param.PCalcResult = &pVaaInfo.sVaaCalcInfo
 		if !bCalculateVar && !bCalculateBGD && !bCalculateSQDiff {
 			calc_param.UnchangedMacroblocks = p.vaaUnchanged.maskFor(p.m_pEncCtx, pCurPicture, pRefPicture)
+			if calc_param.UnchangedMacroblocks != nil {
+				p.m_pEncCtx.prepareScroll(pVaaInfo.sVaaCalcInfo.PCurY, pVaaInfo.sVaaCalcInfo.PRefY, int(pCurPicture.iLineSize[0]))
+			}
 		}
 
 		p.m_pInterfaceVp.Set(iMethodIdx, &calc_param)
