@@ -12,12 +12,14 @@ function fixture() {
     "subtitle", "status", "message", "sampled-at", "metrics", "cpu", "resident", "guest-memory",
     "connections", "encoder", "frames", "fps", "encode", "write", "ack",
     "rdp-download", "rdp-upload", "data-sent", "data-received",
-    "vcpu-note", "vcpu-tables", "vcpu-rows", "vcpu-details",
+    "vcpu-note", "vcpu-tables", "vcpu-rows", "vcpu-details", "vcpu-memory",
+    "memory-stats", "memory-table", "memory-note", "mapped", "huge-page-share",
+    "pages-4k", "pages-2m", "pages-1g", "host-minor", "host-major", "kvm-faults", "kvm-fixed", "tlb-flushes",
   ].map((name) => [name, {
     textContent: "", className: "", attributes: {},
     setAttribute(key, value) { this.attributes[key] = value; },
   }]));
-  for (const name of ["vcpu-rows", "vcpu-details"]) {
+  for (const name of ["vcpu-rows", "vcpu-details", "vcpu-memory"]) {
     Object.assign(nodes[name], {
       rows: [],
       ownerDocument: { createElement: (tag) => ({ tag }) },
@@ -147,6 +149,7 @@ test("vCPU tables reject invalid, duplicate, mismatched and oversized rows", asy
     { vcpus: 2, vcpuStats: [{ id: 0 }] },
     { vcpuStats: [{ id: 0, haltPollSuccessPercent: 101 }] }, { vcpuStats: [{ id: 0, exitsPerSecond: "<img>" }] },
     { vcpuStats: [{ id: 0, cpuPercent: Infinity }] }, { vcpuStats: [{ id: 0, irqExitsPerSecond: -1 }] },
+    { vcpuStats: [{ id: 0, kvmFaultsPerSecond: -1 }] }, { vcpuStats: [{ id: 0, tlbFlushesPerSecond: "123" }] },
     { vcpuStats: Array.from({ length: 65 }, (_, id) => ({ id })) },
   ]) {
     const f = fixture();
@@ -155,6 +158,98 @@ test("vCPU tables reject invalid, duplicate, mismatched and oversized rows", asy
     await settled();
     assert.equal(f.nodes.status.textContent, "Unavailable");
     assert.equal(f.nodes["vcpu-rows"].rows.length, 0);
+    assert.equal(f.timers.size, 1);
+    f.panel.close();
+  }
+});
+
+test("memory shows page counts, mapped bytes, worker fault rates and KVM activity by vCPU", async () => {
+  const f = fixture();
+  const n = f.nodes;
+  const memoryStats = {
+    pages4K: 65536, pages2M: 384, pages1G: 1, mappedBytes: 2 * 1024 ** 3, hugePagePercent: 87.5,
+    minorFaultsPerSecond: 4.2, majorFaultsPerSecond: 0.02,
+    kvmFaultsPerSecond: 16, kvmFixedFaultsPerSecond: 15, tlbFlushesPerSecond: 3,
+  };
+  const vcpuStats = [
+    { id: 0, kvmFaultsPerSecond: 11.5, kvmFixedFaultsPerSecond: 11, tlbFlushesPerSecond: 3 },
+    { id: 1, kvmFaultsPerSecond: 4.5, kvmFixedFaultsPerSecond: 4, tlbFlushesPerSecond: 0 },
+  ];
+  f.panel.open(row());
+  reply(f.requests[0], sample({ memoryStats, vcpuStats }));
+  await settled();
+  assert.equal(n["memory-stats"].hidden, false);
+  assert.equal(n["memory-table"].hidden, false);
+  assert.equal(n["memory-note"].hidden, true);
+  for (const [field, expected] of Object.entries({
+    mapped: "2 GiB", "huge-page-share": "87.5%", "pages-4k": "65,536", "pages-2m": "384", "pages-1g": "1",
+    "host-minor": "4.2", "host-major": "<0.1", "kvm-faults": "16", "kvm-fixed": "15", "tlb-flushes": "3",
+  })) assert.equal(n[field].textContent, expected, field);
+  const rows = () => n["vcpu-memory"].rows.map(r => r.cells.map(cell => cell.textContent));
+  assert.deepEqual(rows(), [["0", "11.5", "11", "3"], ["1", "4.5", "4", "0"]]);
+  f.tick();
+  reply(f.requests[1], sample({
+    memoryStats: { mappedBytes: 4096, hugePagePercent: 0, pages2M: 0, pages1G: null, majorFaultsPerSecond: 0 },
+    vcpuStats: [{ id: 0, kvmFaultsPerSecond: null, tlbFlushesPerSecond: 0 }],
+  }));
+  await settled();
+  assert.equal(n.mapped.textContent, "4 KiB");
+  assert.equal(n["huge-page-share"].textContent, "0%");
+  assert.equal(n["pages-2m"].textContent, "0");
+  assert.equal(n["pages-1g"].textContent, "—");
+  assert.equal(n["host-major"].textContent, "0");
+  assert.equal(n["kvm-fixed"].textContent, "—");
+  assert.deepEqual(rows(), [["0", "—", "—", "0"]]);
+  f.tick();
+  reply(f.requests[2], sample({ memoryStats: null, vcpuStats: [{ id: 0, kvmFaultsPerSecond: 4 }, { id: 1 }] }));
+  await settled();
+  assert.equal(n["memory-stats"].hidden, false);
+  assert.equal(n["kvm-faults"].textContent, "—");
+  assert.deepEqual(rows(), [["0", "4", "—", "—"], ["1", "—", "—", "—"]]);
+  f.panel.close();
+  assert.equal(n["memory-stats"].hidden, true);
+  assert.equal(n.mapped.textContent, "—");
+  assert.deepEqual(rows(), []);
+});
+
+test("older workers and stale samples clear memory counters while preserving unrelated metrics", async () => {
+  const memoryStats = { hugePagePercent: 99.99, minorFaultsPerSecond: 7 };
+  const vcpuStats = [{ id: 0, kvmFaultsPerSecond: 12 }];
+  for (const overrides of [{}, { memoryStats: null, vcpuStats: [{ id: 0 }] }, { state: "stale", memoryStats, vcpuStats }]) {
+    const f = fixture();
+    f.panel.open(row());
+    reply(f.requests[0], sample({ memoryStats, vcpuStats }));
+    await settled();
+    assert.equal(f.nodes["huge-page-share"].textContent, ">99.9%");
+    f.tick();
+    reply(f.requests[1], sample(overrides));
+    await settled();
+    assert.equal(f.nodes["memory-stats"].hidden, true);
+    assert.equal(f.nodes["memory-table"].hidden, true);
+    assert.equal(f.nodes["memory-note"].textContent, "Unavailable");
+    assert.equal(f.nodes["vcpu-memory"].rows.length, 0);
+    assert.equal(f.nodes["host-minor"].textContent, "—");
+    assert.equal(f.nodes.cpu.textContent, overrides.state === "stale" ? "Unavailable" : "185.5%");
+    f.panel.close();
+  }
+});
+
+test("invalid memory counts, rates and percentages clear prior measurements and retry", async () => {
+  for (const memoryStats of [[], false, { mappedBytes: Number.MAX_SAFE_INTEGER + 1 }, { pages1G: 1.5 },
+    { pages2M: -1 }, { pages4K: "1" }, { hugePagePercent: 101 }, { kvmFaultsPerSecond: Infinity },
+    { minorFaultsPerSecond: NaN }, { majorFaultsPerSecond: -1 }, { tlbFlushesPerSecond: "<img>" }]) {
+    const f = fixture();
+    f.panel.open(row());
+    reply(f.requests[0], sample({ memoryStats: { mappedBytes: 1024, minorFaultsPerSecond: 4 } }));
+    await settled();
+    assert.equal(f.nodes.mapped.textContent, "1 KiB");
+    assert.equal(f.nodes["memory-table"].hidden, true);
+    f.tick();
+    reply(f.requests[1], sample({ memoryStats }));
+    await settled();
+    assert.equal(f.nodes.status.textContent, "Unavailable");
+    assert.equal(f.nodes.mapped.textContent, "—");
+    assert.equal(f.nodes["memory-stats"].hidden, true);
     assert.equal(f.timers.size, 1);
     f.panel.close();
   }

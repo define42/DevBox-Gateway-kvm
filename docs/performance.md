@@ -65,6 +65,7 @@ backend errors fail the request instead of returning a misleading partial report
 | `state`, `sampledAt` | Telemetry availability and timestamp. Only `live` represents fresh running-worker data; `stale` retains old values, not current measurements. |
 | `vcpus`, `guestMemoryBytes` | Configured VM resources, not utilization. |
 | `vcpuStats` | Per-vCPU utilization, KVM exits, userspace returns, interrupts and halt activity. See [Virtual CPUs](#virtual-cpus). |
+| `memoryStats` | Current KVM page mappings, KVM fault and TLB flush rates, and host process fault rates. See [KVM memory](#kvm-memory). |
 | `requestedEncoder` | Worker graphics configuration: `software` normally, or `bitmap` when bitmap-only compatibility diagnosis is enabled. This is not the currently active client path; see `encoder`. |
 | `rdpProfile` | Fixed compatibility label `smooth`. [H.264 pacing](runtime.md#rdp-graphics-pacing) can raise the 30 FPS ceiling to 60 FPS during left-button dragging or sustained screen motion. The label stays the same as the rate changes. |
 | `encoder`, `connections` | Active RDP backend and viewer count. `software` is the bundled pure Go H.264 encoder, `bitmap` is the bitmap path, `mixed` means viewers use different backends. An empty encoder means no active encoder. |
@@ -118,6 +119,7 @@ including on older workers.
 | `haltPollMsPerSecond`, `haltPollFailMsPerSecond` | Milliseconds per second spent polling after a halt, with unsuccessful polling shown separately as a subset. |
 | `haltPollSuccessPercent` | Percentage of attempted polls that succeeded. Null when there were no attempts. |
 | `haltWaitMsPerSecond` | Milliseconds per second of completed halt waits. A wait spanning samples can produce more than 1,000 ms/s when the vCPU wakes up. This measures neither CPU use nor scheduler contention. |
+| `kvmFaultsPerSecond`, `kvmFixedFaultsPerSecond`, `tlbFlushesPerSecond` | KVM page faults, faults fixed by KVM and translation lookaside buffer (TLB) flushes on this vCPU. |
 
 The worker discovers counters with
 [`KVM_GET_STATS_FD`](https://docs.kernel.org/virt/kvm/api.html#kvm-get-stats-fd)
@@ -126,6 +128,29 @@ support varies. CPU time and userspace returns are collected independently
 and remain available when KVM statistics are unavailable. See the kernel's
 [halt polling guide](https://docs.kernel.org/virt/kvm/halt-polling.html)
 for how polling trades host CPU time for wakeup latency.
+
+### KVM memory
+
+The **KVM memory** section shows how KVM maps the VM's memory. Expand
+**Page sizes and fault details** for mapping counts, per-vCPU activity and
+host process faults. Both performance endpoints expose these values under
+`memoryStats`. Older workers can return `null`.
+
+| Field | Meaning |
+| --- | --- |
+| `pages4K`, `pages2M`, `pages1G` | Current numbers of KVM mappings at each page size, read from the VM statistics descriptor. Counts can fall or rise. |
+| `mappedBytes` | Sum of each count multiplied by its page size. This can differ from both configured guest RAM and host process resident memory. |
+| `hugePagePercent` | Percentage of mapped bytes covered by 2 MiB or 1 GiB mappings. The percentage is undefined when mapped bytes are zero. |
+| `kvmFaultsPerSecond`, `kvmFixedFaultsPerSecond` | Rates of `pf_taken` and `pf_fixed` summed across vCPUs. KVM can handle faults as part of normal mapping activity. |
+| `tlbFlushesPerSecond` | Sum of KVM's per-vCPU `tlb_flush` rates. This counts flushes, not cache misses. |
+| `minorFaultsPerSecond`, `majorFaultsPerSecond` | Linux minor and major page fault rates for the entire worker process, including its devices and encoder. |
+
+Page counts are available from the first successful read. Both derived mapping
+fields require all three counts. Coverage describes KVM's mappings and cannot
+establish which page sizes the guest OS uses. Rates need two valid samples.
+Each VM-wide KVM rate requires a valid rate for every configured vCPU.
+A firmware reset starts fresh vCPU baselines while host process counters
+continue until worker exit. A KVM fault alone does not establish host swapping.
 
 ### Graphics pipeline
 

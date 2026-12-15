@@ -119,6 +119,9 @@ func performanceReportNotes() []string {
 			"Inventory and telemetry are sampled separately, so their states may briefly differ.",
 		"CPU percent is host-process CPU including guest execution and encoding: 100% is one host CPU. " +
 			"Resident bytes is worker RSS, not guest application memory or guest free memory.",
+		"memoryStats counts current KVM mappings. Huge page share uses mapped bytes in 2 MiB and 1 GiB pages. " +
+			"KVM faults and TLB flushes are summed across vCPUs. Minor and major faults describe the host VM process. " +
+			"Missing counters and incomplete totals are null.",
 		"vcpuStats reports rates for each virtual CPU over the measured interval. cpuPercent includes " +
 			"guest execution and host work on that vCPU thread. KVM can handle many exits without " +
 			"returning to userspace. Halt polling and waiting are measured in milliseconds per second. " +

@@ -111,6 +111,39 @@ func TestFramebufferDamageResizeAndBoundedRegions(t *testing.T) {
 	}
 }
 
+func TestFramebufferDamageClippedRows(t *testing.T) {
+	t.Parallel()
+	d := &RDPDisplay{framebuffer: newFramebuffer()}
+	t.Cleanup(d.shutdown)
+	img := image.NewRGBA(image.Rect(0, 0, 4, 5))
+	if err := d.FlushDamage(4, 5, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	old, _, _ := d.changedFrame(0, true)
+	for i := range img.Pix {
+		img.Pix[i] = 1
+	}
+	damage := []image.Rectangle{
+		image.Rect(-1, -3, 5, 2), image.Rect(1, 2, 3, 4),
+		image.Rect(6, 6, 10, 10), image.Rect(0, 4, 4, 7),
+	}
+	if err := d.FlushDamage(4, 5, img, damage); err != nil {
+		t.Fatal(err)
+	}
+	clear(img.Pix)
+	if !bytes.Equal(old.pix, img.Pix) {
+		t.Fatal("damaged rows changed a shared snapshot")
+	}
+	want := bytes.Repeat([]byte{1}, len(img.Pix))
+	for _, y := range []int{2, 3} {
+		clear(want[img.PixOffset(0, y):img.PixOffset(1, y)])
+		clear(want[img.PixOffset(3, y):img.PixOffset(4, y)])
+	}
+	if !bytes.Equal(d.frame, want) {
+		t.Fatalf("clipped rows got %x, want %x", d.frame, want)
+	}
+}
+
 func TestFramebufferDamageConcurrentPublication(t *testing.T) {
 	t.Parallel()
 	d := &RDPDisplay{framebuffer: newFramebuffer()}

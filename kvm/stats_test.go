@@ -75,6 +75,38 @@ func TestVCPUStatsKVM(t *testing.T) {
 	if after.HaltExits != nil && *after.HaltExits == 0 {
 		t.Fatal("missing HLT exit")
 	}
+	if after.PFTaken != nil && *after.PFTaken == 0 {
+		t.Fatal("reset vector fetch recorded no KVM page fault")
+	}
+	if after.PFFixed != nil && *after.PFFixed == 0 {
+		t.Fatal("reset vector fetch recorded no fixed KVM page fault")
+	}
+	checkResetVectorMappings(t, vm)
+}
+
+func checkResetVectorMappings(t *testing.T, vm uintptr) {
+	t.Helper()
+	// The single 4 KiB RAM slot cannot contain a large mapping.
+	mappings, err := OpenVMStats(vm)
+	if errors.Is(err, syscall.ENOTSUP) {
+		t.Log("KVM lacks mapping gauges")
+
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mappings.Close()
+	pages, err := mappings.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages.Pages4K != nil && *pages.Pages4K == 0 {
+		t.Fatal("reset vector page was not mapped")
+	}
+	if (pages.Pages2M != nil && *pages.Pages2M > 0) || (pages.Pages1G != nil && *pages.Pages1G > 0) {
+		t.Fatal("large mapping for a single 4 KiB RAM slot")
+	}
 }
 
 const (
@@ -86,23 +118,118 @@ const (
 
 // Use noncontiguous, reordered blocks and nonconsecutive data offsets.
 func statsFixture() []byte {
+	data := statsFixtureFields("halt_poll_fail_ns", "unused", "exits")
 	order := binary.NativeEndian
-	data := make([]byte, testDescOffset+3*testStride)
-	for i, word := range []uint32{0, testNameSize, 3, 32, testDescOffset, testDataOffset} {
-		order.PutUint32(data[i*4:], word)
-	}
-	copy(data[32:], "kvm vcpu id: 0")
-	for i, name := range []string{"halt_poll_fail_ns", "unused", "exits"} {
-		d := data[testDescOffset+i*testStride:]
-		order.PutUint16(d[6:], 1)
-		order.PutUint32(d[8:], uint32(8*i))
-		copy(d[statsDescSize:], name)
-	}
 	order.PutUint32(data[testDescOffset:], 2<<4)
 	order.PutUint16(data[testDescOffset+4:], 0xfff7) // signed exponent -9
 	order.PutUint64(data[testDataOffset:], 123456789012)
 
 	return data
+}
+
+func statsFixtureFields(names ...string) []byte {
+	order := binary.NativeEndian
+	data := make([]byte, testDescOffset+len(names)*testStride)
+	for i, word := range []uint32{0, testNameSize, uint32(len(names)), 32, testDescOffset, testDataOffset} {
+		order.PutUint32(data[i*4:], word)
+	}
+	copy(data[32:], "kvm vcpu id: 0")
+	for i, name := range names {
+		d := data[testDescOffset+i*testStride:]
+		order.PutUint16(d[6:], 1)
+		order.PutUint32(d[8:], uint32(8*i))
+		copy(d[statsDescSize:], name)
+	}
+
+	return data
+}
+
+func newVCPUStatsReader(file *os.File) (*VCPUStatsReader, error) {
+	r := &VCPUStatsReader{}
+	if err := r.discover(file, supportedVCPUStat); err != nil {
+		return nil, err
+	}
+
+	return r, nil
+}
+
+func TestVCPUStatsMemoryCounters(t *testing.T) {
+	t.Parallel()
+	data := statsFixtureFields("pf_fixed", "tlb_flush", "pf_taken")
+	for i, count := range []uint64{3, 0, 7} {
+		binary.NativeEndian.PutUint64(data[testDataOffset+i*8:], count)
+	}
+	reader, err := newVCPUStatsReader(statsFile(t, data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := reader.Read()
+	if err != nil || stats.PFFixed == nil || *stats.PFFixed != 3 ||
+		stats.TLBFlush == nil || *stats.TLBFlush != 0 || stats.PFTaken == nil || *stats.PFTaken != 7 {
+		t.Fatalf("vCPU page fault and flush counters = %+v, %v", stats, err)
+	}
+}
+
+func TestVMStatsRead(t *testing.T) {
+	t.Parallel()
+	data := statsFixtureFields("pages_1g", "pages_4k", "pages_2m")
+	order := binary.NativeEndian
+	for i, count := range []uint64{0, 123, 8} {
+		order.PutUint32(data[testDescOffset+i*testStride:], 1) // KVM_STATS_TYPE_INSTANT
+		order.PutUint64(data[testDataOffset+i*8:], count)
+	}
+	file := statsFile(t, data)
+	reader := &VMStatsReader{}
+	if err := reader.discover(file, supportedVMStat); err != nil {
+		t.Fatal(err)
+	}
+	one, err := reader.Read()
+	if err != nil || one.Pages1G == nil || *one.Pages1G != 0 ||
+		one.Pages4K == nil || *one.Pages4K != 123 || one.Pages2M == nil || *one.Pages2M != 8 {
+		t.Fatalf("VM mappings = %+v, %v", one, err)
+	}
+	if _, err := file.WriteAt(order.AppendUint64(nil, 2), testDataOffset+16); err != nil {
+		t.Fatal(err)
+	}
+	two, err := reader.Read()
+	if err != nil || two.Pages2M == nil || *two.Pages2M != 2 || *one.Pages2M != 8 {
+		t.Fatalf("decreasing mapping count = %+v, %v", two, err)
+	}
+	if err := file.Truncate(testDataOffset + 23); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reader.Read(); !errors.Is(err, io.EOF) || got != (VMStats{}) {
+		t.Fatalf("short VM stats returned %+v, %v", got, err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Read(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Read after Close = %v", err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVMStatsOptionalGauges(t *testing.T) {
+	t.Parallel()
+	if _, err := OpenVMStats(^uintptr(0)); !errors.Is(err, syscall.EBADF) {
+		t.Fatalf("invalid VM descriptor returned %v", err)
+	}
+	reader := &VMStatsReader{}
+	data := statsFixtureFields("pages_4k", "pages_2m", "exits")
+	if err := reader.discover(statsFile(t, data), supportedVMStat); !errors.Is(err, syscall.ENOTSUP) {
+		t.Fatalf("accepted cumulative gauges or vCPU fields: %v", err)
+	}
+	binary.NativeEndian.PutUint32(data[testDescOffset+testStride:], 1)
+	if err := reader.discover(statsFile(t, data), supportedVMStat); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := reader.Read()
+	if err != nil || stats.Pages4K != nil || stats.Pages1G != nil || stats.Pages2M == nil || *stats.Pages2M != 0 {
+		t.Fatalf("partial VM gauges = %+v, %v", stats, err)
+	}
 }
 
 func statsFile(t *testing.T, data []byte) *os.File {

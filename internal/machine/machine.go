@@ -148,6 +148,7 @@ type Machine struct {
 	kvmFile        *os.File
 	vcpuFds        []uintptr
 	vcpuStats      []vcpuMonitor
+	vmStats        *kvm.VMStatsReader
 	detachVCPUs    func()
 	mem            []byte
 	memMapping     []byte // Original allocation, including guest RAM alignment padding.

@@ -30,6 +30,7 @@ type VMPerformance struct {
 	ResidentBytes         *uint64                     `json:"residentBytes"`
 	GuestMemoryBytes      uint64                      `json:"guestMemoryBytes"`
 	VCPUs                 int                         `json:"vcpus"`
+	MemoryStats           *VMMemoryPerformance        `json:"memoryStats"`
 	VCPUStats             []VCPUPerformance           `json:"vcpuStats"`
 	RequestedEncoder      string                      `json:"requestedEncoder"`
 	RDPProfile            string                      `json:"rdpProfile"`
@@ -96,6 +97,11 @@ func (m *Manager) Performance(ctx context.Context, owner, id string) (VMPerforma
 		// The manager owns the CPU count. An inconsistent optional sample
 		// must not mislabel vCPUs or hide unrelated worker measurements.
 		result.VCPUStats = nil
+		if result.MemoryStats != nil {
+			result.MemoryStats.KVMFaultsPerSecond = nil
+			result.MemoryStats.KVMFixedFaultsPerSecond = nil
+			result.MemoryStats.TLBFlushesPerSecond = nil
+		}
 	}
 	// Retain the read-only API fields for clients that display the graphics policy.
 	result.RequestedEncoder = "software"
@@ -250,6 +256,7 @@ func (p *processPerformance) snapshot(now time.Time) VMPerformance {
 		VCPUStats:   vcpuPerformance(previous, current),
 		RDPSessions: cloneRDPSessionEvents(current.RDPSessions),
 	}
+	result.MemoryStats = memoryPerformance(previous, current, result.VCPUStats)
 	if now.Sub(received) > performanceStaleAfter {
 		result.State = "stale"
 	}

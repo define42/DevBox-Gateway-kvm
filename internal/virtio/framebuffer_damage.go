@@ -75,7 +75,18 @@ func (d *framebuffer) flushPixels(
 	d.width, d.height = width, height
 	for _, rect := range damage {
 		rect = rect.Intersect(bounds)
-		for y := rect.Min.Y; y < rect.Max.Y && !rect.Empty(); y++ {
+		if rect.Empty() {
+			continue
+		}
+		// Copy packed scanlines together. A cropped viewport may still
+		// have the wider resource's stride, even for full-frame damage.
+		if rect.Dx() == width && stride == rowBytes {
+			start, end := rect.Min.Y*rowBytes, rect.Max.Y*rowBytes
+			copy(d.frame[start:end], pix[start:end])
+
+			continue
+		}
+		for y := rect.Min.Y; y < rect.Max.Y; y++ {
 			src := y*stride + rect.Min.X*4
 			dst := (y*width + rect.Min.X) * 4
 			copy(d.frame[dst:dst+rect.Dx()*4], pix[src:src+rect.Dx()*4])

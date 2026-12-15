@@ -90,20 +90,21 @@ func (c *Collector) run(ctx context.Context, send func([]byte)) {
 	}
 }
 
-func processResources() (*float64, *uint64) {
-	var cpu *float64
+func (s *Snapshot) sampleProcessResources() {
 	var usage unix.Rusage
 	if unix.Getrusage(unix.RUSAGE_SELF, &usage) == nil {
 		seconds := float64(usage.Utime.Sec) + float64(usage.Utime.Usec)/1e6 +
 			float64(usage.Stime.Sec) + float64(usage.Stime.Usec)/1e6
-		cpu = &seconds
+		s.CPUSeconds = &seconds
+		s.MinorFaults = new(uint64(usage.Minflt))
+		s.MajorFaults = new(uint64(usage.Majflt))
 	}
 	data, err := os.ReadFile("/proc/self/statm")
 	if err != nil {
-		return cpu, nil
+		return
 	}
 
-	return cpu, residentBytes(data, uint64(os.Getpagesize()))
+	s.ResidentBytes = residentBytes(data, uint64(os.Getpagesize()))
 }
 
 func residentBytes(data []byte, pageSize uint64) *uint64 {

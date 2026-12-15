@@ -33,6 +33,27 @@
 }
 .gateway-vcpu-table thead th:first-child { z-index: 2; }
 .gateway-vcpu-table tbody tr:last-child > * { border-bottom: 0; }
+.gateway-memory-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--gateway-border);
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.gateway-memory-grid dt {
+  color: var(--gateway-fg-muted);
+  font-weight: 500;
+}
+.gateway-memory-grid dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 767.98px) {
+  .gateway-memory-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

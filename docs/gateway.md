@@ -157,6 +157,11 @@ polling. Allow two samples for rates to appear. A dash means the measurement
 is unavailable. See [Virtual CPUs](performance.md#virtual-cpus) for the
 counter definitions and the corresponding `vcpuStats` JSON fields.
 
+**KVM memory** shows mapped bytes, the share mapped with large pages and
+fault activity. Expand **Page sizes and fault details** to compare the
+vCPUs and see host process faults. See [KVM memory](performance.md#kvm-memory)
+for how the gateway calculates coverage and handles unavailable counters.
+
 | Measurement | Meaning |
 | --- | --- |
 | VM process CPU | CPU time used by the VM process, including vCPU and encoding work. 100% means one host CPU core; values can exceed 100%. |

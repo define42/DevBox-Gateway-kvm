@@ -69,8 +69,9 @@ func TestVMPerformanceEnforcesOwnership(t *testing.T) {
 
 					return VMPerformance{
 						State: "live", Encoder: "software", Connections: 1, FramesSent: 42,
-						Network: &VMNetworkPerformance{SentBytes: 12000, ReceivedBytes: 3000},
-						VCPUs:   1, VCPUStats: []VCPUPerformance{{ID: 0, ExitsPerSecond: new(1530.0)}},
+						MemoryStats: &VMMemoryPerformance{Pages4K: new(uint64(777))},
+						Network:     &VMNetworkPerformance{SentBytes: 12000, ReceivedBytes: 3000},
+						VCPUs:       1, VCPUStats: []VCPUPerformance{{ID: 0, ExitsPerSecond: new(1530.0)}},
 					}, nil
 				},
 			}
@@ -88,6 +89,7 @@ func TestVMPerformanceEnforcesOwnership(t *testing.T) {
 			if test.status == http.StatusOK {
 				var got VMPerformance
 				if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.FramesSent != 42 ||
+					got.MemoryStats == nil || got.MemoryStats.Pages4K == nil || *got.MemoryStats.Pages4K != 777 ||
 					got.Network == nil || got.Network.SentBytes != 12000 || got.Network.ReceivedBytes != 3000 ||
 					len(got.VCPUStats) != 1 || got.VCPUStats[0].ExitsPerSecond == nil || *got.VCPUStats[0].ExitsPerSecond != 1530 {
 					t.Fatalf("performance response: %+v, %v", got, err)
@@ -106,7 +108,7 @@ func TestVMPerformanceOptionalBackendAndErrors(t *testing.T) {
 	var got VMPerformance
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK ||
 		got.State != "unavailable" || got.CPUPercent != nil || got.ResidentBytes != nil ||
-		got.GuestMemoryBytes != 4<<30 || got.Network != nil || got.VCPUStats != nil {
+		got.GuestMemoryBytes != 4<<30 || got.Network != nil || got.VCPUStats != nil || got.MemoryStats != nil {
 		t.Fatalf("optional telemetry invented metrics: %+v, %v, status %d", got, err, w.Code)
 	}
 	base.vms[0].State = "creating"

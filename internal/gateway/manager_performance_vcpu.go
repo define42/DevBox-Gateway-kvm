@@ -19,6 +19,9 @@ type VCPUPerformance struct {
 	HaltPollFailMsPerSecond   *float64 `json:"haltPollFailMsPerSecond"`
 	HaltWaitMsPerSecond       *float64 `json:"haltWaitMsPerSecond"`
 	HaltPollSuccessPercent    *float64 `json:"haltPollSuccessPercent"`
+	KVMFaultsPerSecond        *float64 `json:"kvmFaultsPerSecond"`
+	KVMFixedFaultsPerSecond   *float64 `json:"kvmFixedFaultsPerSecond"`
+	TLBFlushesPerSecond       *float64 `json:"tlbFlushesPerSecond"`
 }
 
 func vcpuPerformance(previous, current telemetry.Snapshot) []VCPUPerformance {
@@ -44,7 +47,7 @@ func vcpuPerformance(previous, current telemetry.Snapshot) []VCPUPerformance {
 
 // Counters may be unavailable independently, including after a transient read
 // error. Neither an absent sample nor a rollback is a zero baseline.
-func vcpuDelta(before, now *uint64) (uint64, bool) {
+func counterDelta(before, now *uint64) (uint64, bool) {
 	if before == nil || now == nil || *now < *before {
 		return 0, false
 	}
@@ -52,15 +55,20 @@ func vcpuDelta(before, now *uint64) (uint64, bool) {
 	return *now - *before, true
 }
 
-func vcpuInterval(before, now telemetry.VCPUCounters, elapsed float64) VCPUPerformance {
-	rate := func(old, current *uint64) *float64 {
-		if delta, ok := vcpuDelta(old, current); ok {
-			return new(float64(delta) / elapsed)
-		}
-
-		return nil
+func counterRate(old, current *uint64, elapsed float64) *float64 {
+	if delta, ok := counterDelta(old, current); ok && elapsed > 0 {
+		return new(float64(delta) / elapsed)
 	}
+
+	return nil
+}
+
+func vcpuInterval(before, now telemetry.VCPUCounters, elapsed float64) VCPUPerformance {
+	rate := func(old, current *uint64) *float64 { return counterRate(old, current, elapsed) }
 	result := VCPUPerformance{
+		KVMFaultsPerSecond:        rate(before.PFTaken, now.PFTaken),
+		KVMFixedFaultsPerSecond:   rate(before.PFFixed, now.PFFixed),
+		TLBFlushesPerSecond:       rate(before.TLBFlush, now.TLBFlush),
 		ExitsPerSecond:            rate(before.Exits, now.Exits),
 		UserspaceReturnsPerSecond: rate(before.UserspaceReturns, now.UserspaceReturns),
 		IOExitsPerSecond:          rate(before.IOExits, now.IOExits),
@@ -69,22 +77,22 @@ func vcpuInterval(before, now telemetry.VCPUCounters, elapsed float64) VCPUPerfo
 		IRQInjectionsPerSecond:    rate(before.IRQInjections, now.IRQInjections),
 		HaltExitsPerSecond:        rate(before.HaltExits, now.HaltExits),
 	}
-	if ns, ok := vcpuDelta(before.CPUTimeNS, now.CPUTimeNS); ok {
+	if ns, ok := counterDelta(before.CPUTimeNS, now.CPUTimeNS); ok {
 		// A single vCPU thread can use at most one core. Its clock and the
 		// heartbeat timestamp are sampled at slightly different instants.
 		result.CPUPercent = new(min(100.0, float64(ns)/(elapsed*1e7)))
 	}
-	if ns, ok := vcpuDelta(before.HaltWaitNS, now.HaltWaitNS); ok {
+	if ns, ok := counterDelta(before.HaltWaitNS, now.HaltWaitNS); ok {
 		result.HaltWaitMsPerSecond = new(float64(ns) / (elapsed * 1e6))
 	}
-	if fail, ok := vcpuDelta(before.HaltPollFailNS, now.HaltPollFailNS); ok {
+	if fail, ok := counterDelta(before.HaltPollFailNS, now.HaltPollFailNS); ok {
 		result.HaltPollFailMsPerSecond = new(float64(fail) / (elapsed * 1e6))
-		if success, known := vcpuDelta(before.HaltPollSuccessNS, now.HaltPollSuccessNS); known {
+		if success, known := counterDelta(before.HaltPollSuccessNS, now.HaltPollSuccessNS); known {
 			result.HaltPollMsPerSecond = new((float64(fail) + float64(success)) / (elapsed * 1e6))
 		}
 	}
-	attempts, attempted := vcpuDelta(before.HaltAttemptedPoll, now.HaltAttemptedPoll)
-	successes, successful := vcpuDelta(before.HaltSuccessfulPoll, now.HaltSuccessfulPoll)
+	attempts, attempted := counterDelta(before.HaltAttemptedPoll, now.HaltAttemptedPoll)
+	successes, successful := counterDelta(before.HaltSuccessfulPoll, now.HaltSuccessfulPoll)
 	if attempted && successful && attempts > 0 && successes <= attempts {
 		result.HaltPollSuccessPercent = new(100 * float64(successes) / float64(attempts))
 	}

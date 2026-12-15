@@ -3,6 +3,17 @@
 (() => {
   "use strict";
 
+  const memoryCounts = {
+    mapped: "mappedBytes", "pages-4k": "pages4K", "pages-2m": "pages2M", "pages-1g": "pages1G",
+  };
+  const vcpuMemoryRates = {
+    "kvm-faults": "kvmFaultsPerSecond", "kvm-fixed": "kvmFixedFaultsPerSecond", "tlb-flushes": "tlbFlushesPerSecond",
+  };
+  const memoryMetrics = {
+    ...memoryCounts, ...vcpuMemoryRates, "huge-page-share": "hugePagePercent",
+    "host-minor": "minorFaultsPerSecond", "host-major": "majorFaultsPerSecond",
+  };
+
   // Keep polling scoped to one visible dialog. A cancelled request retains its
   // slot until it settles, so closing/reopening cannot overlap requests or let
   // an old VM's response overwrite a newer selection.
@@ -13,6 +24,7 @@
     const vcpuColumns = {
       "vcpu-rows": ["cpuPercent", "exitsPerSecond", "userspaceReturnsPerSecond", "irqInjectionsPerSecond", "haltExitsPerSecond", "haltPollMsPerSecond"],
       "vcpu-details": ["ioExitsPerSecond", "mmioExitsPerSecond", "irqExitsPerSecond", "haltPollSuccessPercent", "haltPollFailMsPerSecond", "haltWaitMsPerSecond"],
+      "vcpu-memory": Object.values(vcpuMemoryRates),
     };
     const vcpuFields = Object.values(vcpuColumns).flat();
     const statuses = {
@@ -42,7 +54,7 @@
 
     function clear(label = "Loading", message = "Waiting for a performance sample.") {
       for (const name of metrics) text(name, "Not sampled");
-      renderVCPUs(null, "Not sampled");
+      renderCPUsAndMemory(null, null, "Not sampled");
       text("sampled-at", "Not sampled");
       status(label, "secondary", message);
     }
@@ -68,6 +80,16 @@
         if (sample[name] !== null && !finite(sample[name])) throw new Error("Invalid performance measurement");
       }
       if (sample.residentBytes !== null && !count(sample.residentBytes)) throw new Error("Invalid resident memory");
+      const memory = sample.memoryStats;
+      if (memory != null) {
+        if (typeof memory !== "object" || Array.isArray(memory)) throw new Error("Invalid memory statistics");
+        for (const [name, field] of Object.entries(memoryMetrics)) {
+          const value = memory[field];
+          if (value == null) continue;
+          const valid = Object.hasOwn(memoryCounts, name) ? count(value) : finite(value);
+          if (!valid || (field === "hugePagePercent" && value > 100)) throw new Error("Invalid memory measurement");
+        }
+      }
       if (sample.vcpuStats != null) {
         const stats = sample.vcpuStats;
         if (!Array.isArray(stats) || stats.length < 1 || stats.length > 64 ||
@@ -98,12 +120,29 @@
 
     function format(value, unit = "") { return value === null ? "Not sampled" : number.format(value) + unit; }
 
-    function renderVCPUs(stats, note = "Unavailable") {
-      nodes["vcpu-tables"].hidden = !stats;
-      nodes["vcpu-note"].hidden = Boolean(stats);
+    function measurement(value, field) {
+      if (value == null) return "—";
+      if (field === "mappedBytes") return dataBytes(value);
+      const unit = field.endsWith("Percent") ? "%" : "";
+      if (value > 0 && value < 0.1) return "<" + format(0.1, unit);
+      if (unit && value > 99.9 && value < 100) return ">" + format(99.9, unit);
+      return format(value, unit);
+    }
+
+    function renderCPUsAndMemory(cpus, memory, note = "Unavailable") {
+      nodes["vcpu-tables"].hidden = !cpus;
+      nodes["vcpu-note"].hidden = Boolean(cpus);
       text("vcpu-note", note);
+      const byCPU = cpus?.some(cpu => vcpuColumns["vcpu-memory"].some(field => cpu[field] != null));
+      nodes["memory-table"].hidden = !byCPU;
+      nodes["memory-stats"].hidden = !memory && !byCPU;
+      nodes["memory-note"].hidden = Boolean(memory || byCPU);
+      text("memory-note", note);
+      for (const [name, field] of Object.entries(memoryMetrics)) text(name, measurement(memory?.[field], field));
+
       for (const [name, columns] of Object.entries(vcpuColumns)) {
         const body = nodes[name];
+        const stats = name === "vcpu-memory" && !byCPU ? null : cpus;
         if (!stats || body.rows.length !== stats.length) body.replaceChildren();
         if (!stats) continue;
         for (const cpu of stats) {
@@ -117,9 +156,7 @@
             columns.forEach(() => row.insertCell());
           }
           columns.forEach((field, i) => {
-            const value = cpu[field];
-            const unit = field.endsWith("Percent") ? "%" : "";
-            const label = value == null ? "—" : value > 0 && value < 0.1 ? "<" + format(0.1, unit) : format(value, unit);
+            const label = measurement(cpu[field], field);
             const cell = row.cells[i + 1];
             if (cell.textContent !== label) cell.textContent = label;
           });
@@ -153,11 +190,12 @@
       status(...statuses[sample.state]);
       text("sampled-at", sample.sampledAt === null ? "Not sampled" : new Date(sample.sampledAt).toLocaleString());
       text("guest-memory", bytes(sample.guestMemoryBytes));
-      renderVCPUs(sample.state === "live" ? sample.vcpuStats : null);
       if (sample.state !== "live") {
+        renderCPUsAndMemory(null, null);
         for (const name of metrics) if (name !== "guest-memory") text(name, "Unavailable");
         return;
       }
+      renderCPUsAndMemory(sample.vcpuStats, sample.memoryStats);
       text("cpu", format(sample.cpuPercent, "%"));
       text("resident", bytes(sample.residentBytes));
       text("connections", number.format(sample.connections));
@@ -274,7 +312,8 @@
     "subtitle", "status", "message", "sampled-at", "metrics", "cpu", "resident", "guest-memory",
     "connections", "encoder", "frames", "fps", "encode", "write", "ack",
     "rdp-download", "rdp-upload", "data-sent", "data-received",
-    "vcpu-note", "vcpu-tables", "vcpu-rows", "vcpu-details",
+    "vcpu-note", "vcpu-tables", "vcpu-rows", "vcpu-details", "vcpu-memory",
+    "memory-note", "memory-stats", "memory-table", ...Object.keys(memoryMetrics),
   ].map((name) => [name, document.getElementById("performance-" + name)]));
   const vmPerformance = createPerformancePanel({
     nodes: performanceNodes, fetchSample: (...args) => fetch(...args), sessionExpired,

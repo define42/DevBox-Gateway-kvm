@@ -145,6 +145,7 @@ func TestPerfSchemaPrivacyAndDownload(t *testing.T) {
 			want := VMPerformance{
 				State: "live", SampledAt: &sampledAt, SampleIntervalSeconds: &interval,
 				CPUPercent: &cpu, ResidentBytes: &resident, GuestMemoryBytes: 4 << 30, VCPUs: 2,
+				MemoryStats: &VMMemoryPerformance{Pages2M: new(uint64(42)), KVMFaultsPerSecond: new(21.5)},
 				VCPUStats: []VCPUPerformance{
 					{ID: 0, CPUPercent: new(77.5), ExitsPerSecond: new(1234.0)},
 					{ID: 1, CPUPercent: new(20.0), UserspaceReturnsPerSecond: new(0.0)},
@@ -184,7 +185,8 @@ func TestPerfSchemaPrivacyAndDownload(t *testing.T) {
 			}
 			entry := checkPerfJSONKeys(t, entries[0], "id", "state", "performance")
 			performance := checkPerfJSONKeys(t, entry["performance"], "state", "sampledAt", "sampleIntervalSeconds",
-				"cpuPercent", "residentBytes", "guestMemoryBytes", "vcpus", "vcpuStats", "requestedEncoder", "rdpProfile",
+				"cpuPercent", "residentBytes", "guestMemoryBytes", "vcpus", "vcpuStats", "memoryStats",
+				"requestedEncoder", "rdpProfile",
 				"connections", "encoder", "framesSent", "framesPerSecond", "payloadBytes", "payloadBytesPerSecond",
 				"encodeMs", "writeMs", "ackMs", "pipeline", "network")
 			var cpus []json.RawMessage
@@ -194,7 +196,11 @@ func TestPerfSchemaPrivacyAndDownload(t *testing.T) {
 			checkPerfJSONKeys(t, cpus[0], "id", "cpuPercent", "exitsPerSecond", "userspaceReturnsPerSecond",
 				"ioExitsPerSecond", "mmioExitsPerSecond", "irqExitsPerSecond", "irqInjectionsPerSecond",
 				"haltExitsPerSecond", "haltPollMsPerSecond", "haltPollFailMsPerSecond", "haltWaitMsPerSecond",
-				"haltPollSuccessPercent")
+				"haltPollSuccessPercent", "kvmFaultsPerSecond",
+				"kvmFixedFaultsPerSecond", "tlbFlushesPerSecond")
+			checkPerfJSONKeys(t, performance["memoryStats"], "pages4K", "pages2M", "pages1G", "mappedBytes", "hugePagePercent",
+				"minorFaultsPerSecond", "majorFaultsPerSecond", "kvmFaultsPerSecond",
+				"kvmFixedFaultsPerSecond", "tlbFlushesPerSecond")
 			checkPerfJSONKeys(t, performance["network"], "sentBytes", "receivedBytes", "sentMbps", "receivedMbps")
 			checkPerfJSONKeys(t, performance["pipeline"], "transferMs", "transferBytesPerSecond",
 				"flushMs", "flushesPerSecond", "flushedPixelsPerSecond", "fullRefreshesPerSecond",

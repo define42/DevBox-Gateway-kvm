@@ -197,6 +197,39 @@
                 </details>
               </div>
             </section>
+            <section class="mb-3" aria-labelledby="performance-memory-title">
+              <h3 class="h6 mb-2" id="performance-memory-title">KVM memory</h3>
+              <p class="small text-body-secondary mb-0" id="performance-memory-note">Not sampled</p>
+              <div id="performance-memory-stats" hidden>
+                <dl class="gateway-memory-grid small mb-2">
+                  <div><dt>Mapped memory</dt><dd id="performance-mapped">—</dd></div>
+                  <div><dt>Huge page share</dt><dd id="performance-huge-page-share">—</dd></div>
+                  <div><dt>KVM faults/s</dt><dd id="performance-kvm-faults">—</dd></div>
+                  <div><dt>Fixed faults/s</dt><dd id="performance-kvm-fixed">—</dd></div>
+                  <div><dt>TLB flushes/s</dt><dd id="performance-tlb-flushes">—</dd></div>
+                </dl>
+                <details>
+                  <summary class="small" tabindex="0">Page sizes and fault details</summary>
+                  <dl class="gateway-memory-grid small my-2">
+                    <div><dt>4 KiB pages</dt><dd id="performance-pages-4k">—</dd></div>
+                    <div><dt>2 MiB pages</dt><dd id="performance-pages-2m">—</dd></div>
+                    <div><dt>1 GiB pages</dt><dd id="performance-pages-1g">—</dd></div>
+                    <div><dt>Host minor faults/s</dt><dd id="performance-host-minor">—</dd></div>
+                    <div><dt>Host major faults/s</dt><dd id="performance-host-major">—</dd></div>
+                  </dl>
+                  <div class="table-responsive gateway-vcpu-table mb-2" role="region" aria-label="Virtual CPU memory activity" tabindex="0" id="performance-memory-table" hidden>
+                    <table class="table table-sm table-hover text-end small mb-0">
+                      <caption class="visually-hidden">Memory activity by virtual CPU</caption>
+                      <thead><tr>
+                        <th scope="col">vCPU</th><th scope="col">KVM faults/s</th><th scope="col">Fixed faults/s</th><th scope="col">TLB flushes/s</th>
+                      </tr></thead>
+                      <tbody id="performance-vcpu-memory"></tbody>
+                    </table>
+                  </div>
+                  <p class="small text-body-secondary mb-0">Huge page share is the percentage of mapped bytes covered by 2 MiB or 1 GiB pages. Host faults cover the VM worker process. KVM faults and TLB flushes are summed across vCPUs. A dash means no measurement is available.</p>
+                </details>
+              </div>
+            </section>
             <dl class="performance-grid mb-3" id="performance-metrics" aria-busy="false">
               <div class="performance-metric"><dt>VM process CPU</dt><dd id="performance-cpu">Not sampled</dd><dd class="performance-hint">100% is one host CPU core; values can exceed 100%.</dd></div>
               <div class="performance-metric"><dt>Host resident memory</dt><dd id="performance-resident">Not sampled</dd><dd class="performance-hint">Memory resident in the host process, not guest free RAM.</dd></div>

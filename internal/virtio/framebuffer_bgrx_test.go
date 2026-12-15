@@ -85,6 +85,47 @@ func TestFramebufferBGRXPublicationAndFormatChanges(t *testing.T) {
 	}
 }
 
+func TestFramebufferBGRXScanoutRows(t *testing.T) {
+	t.Parallel()
+	d := &RDPDisplay{framebuffer: newFramebuffer()}
+	t.Cleanup(d.shutdown)
+	g := NewGPU(11, nil, nil, d)
+
+	// Switch between equally sized viewports. The vertical crop is tightly
+	// packed, while the horizontal crop has padding between visible rows.
+	for i, crop := range []image.Rectangle{image.Rect(0, 1, 4, 6), image.Rect(2, 1, 6, 6)} {
+		id := uint32(i + 1)
+		width := crop.Max.X
+		pix := make([]byte, width*6*4)
+		for j := range pix {
+			pix[j] = byte(j + 1)
+		}
+		original := bytes.Clone(pix)
+		g.resources[id] = &gpuResource{width: uint32(width), height: 6, format: gpuFormatB8G8R8X8, data: pix}
+		gpuDamageOK(t, g, gpuDamageCommand(gpuCmdSetScanout, id, crop))
+		band := image.Rect(0, 2, width, 4)
+		// The first flush refreshes the entire viewport. The next one must
+		// update only the band, even though all resource bytes changed.
+		gpuDamageOK(t, g, gpuDamageCommand(gpuCmdResourceFlush, id, band))
+		for j := range pix {
+			pix[j] = ^pix[j]
+		}
+		gpuDamageOK(t, g, gpuDamageCommand(gpuCmdResourceFlush, id, band))
+		var want []byte
+		for y := crop.Min.Y; y < crop.Max.Y; y++ {
+			src := original
+			if y >= band.Min.Y && y < band.Max.Y {
+				src = pix
+			}
+			want = append(want, src[(y*width+crop.Min.X)*4:(y*width+crop.Max.X)*4]...)
+		}
+		clear(pix)
+		if !bytes.Equal(d.frame, want) {
+			t.Fatalf("scanout %v got %x, want %x", crop, d.frame, want)
+		}
+	}
+}
+
 func TestFramebufferBGRXValidation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -317,4 +358,29 @@ func TestFramebufferBGRXConcurrentCapture(t *testing.T) {
 		})
 	}
 	workers.Wait()
+}
+
+// BenchmarkFramebufferBGRXPublication isolates publishing a packed scanout
+// from guest transfers, reader conversion and encoding.
+func BenchmarkFramebufferBGRXPublication(b *testing.B) {
+	for _, size := range []image.Point{{X: 1280, Y: 800}, {X: 1920, Y: 1080}} {
+		b.Run(size.String(), func(b *testing.B) {
+			d := &RDPDisplay{framebuffer: newFramebuffer()}
+			b.Cleanup(d.shutdown)
+			damage := []image.Rectangle{{Max: size}}
+			n := size.X * size.Y * 4
+			a, next := bytes.Repeat([]byte{1}, n), bytes.Repeat([]byte{2}, n)
+			if err := d.FlushBGRX(size.X, size.Y, size.X*4, a, damage); err != nil {
+				b.Fatal(err)
+			}
+			b.SetBytes(int64(n))
+			b.ReportAllocs()
+			for b.Loop() {
+				a, next = next, a
+				if err := d.FlushBGRX(size.X, size.Y, size.X*4, a, damage); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

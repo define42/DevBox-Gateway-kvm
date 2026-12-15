@@ -414,9 +414,14 @@ func TestRDPSessionHeartbeatAndWorstCasePacket(t *testing.T) {
 		})
 	}
 	maxCounter := new(uint64(math.MaxInt64))
-	worst.VCPUStats = &VCPUSnapshot{Generation: math.MaxUint64, CPUs: make([]VCPUCounters, ebda.MaxVCPUs)}
+	worst.MinorFaults, worst.MajorFaults = maxCounter, maxCounter
+	worst.VCPUStats = &VCPUSnapshot{
+		Generation: math.MaxUint64, CPUs: make([]VCPUCounters, ebda.MaxVCPUs),
+		Mappings: &PageMappings{Pages4K: new(uint64(1 << 40)), Pages2M: new(uint64(1 << 31)), Pages1G: new(uint64(1 << 22))},
+	}
 	for i := range worst.VCPUStats.CPUs {
 		worst.VCPUStats.CPUs[i] = VCPUCounters{
+			PFTaken: maxCounter, PFFixed: maxCounter, TLBFlush: maxCounter,
 			CPUTimeNS: maxCounter, UserspaceReturns: maxCounter, Exits: maxCounter,
 			IOExits: maxCounter, MMIOExits: maxCounter, IRQExits: maxCounter,
 			IRQInjections: maxCounter, HaltExits: maxCounter, HaltPollSuccessNS: maxCounter,

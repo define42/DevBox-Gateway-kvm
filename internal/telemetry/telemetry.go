@@ -13,7 +13,7 @@ import (
 const (
 	Version = 1
 	// One bounded seqpacket holds the full snapshot, including up to 64 vCPUs.
-	MaxMessageSize = 32 << 10
+	MaxMessageSize = 40 << 10
 	Interval       = 5 * time.Second
 	maxConnections = 16
 )
@@ -27,6 +27,8 @@ var ErrSnapshot = errors.New("invalid VM telemetry snapshot")
 // ACKNanos is send-to-ACK turnaround including client processing, not
 // input/display latency.
 type Snapshot struct {
+	MinorFaults    *uint64           `json:"minorFaults,omitempty"`
+	MajorFaults    *uint64           `json:"majorFaults,omitempty"`
 	VCPUStats      *VCPUSnapshot     `json:"vcpuStats,omitempty"`
 	Version        uint32            `json:"version"`
 	Sequence       uint64            `json:"sequence"`
@@ -55,6 +57,10 @@ func (s Snapshot) Validate() error {
 		return ErrSnapshot
 	}
 	if s.CPUSeconds != nil && (!finiteNonnegative(*s.CPUSeconds) || *s.CPUSeconds > 1e12) {
+		return ErrSnapshot
+	}
+	if (s.MinorFaults != nil && *s.MinorFaults > math.MaxInt64) ||
+		(s.MajorFaults != nil && *s.MajorFaults > math.MaxInt64) {
 		return ErrSnapshot
 	}
 	if s.Connections > maxConnections {
@@ -177,7 +183,7 @@ func (c *Collector) Snapshot() Snapshot {
 		}
 	}
 	c.mu.Unlock()
-	snapshot.CPUSeconds, snapshot.ResidentBytes = processResources()
+	snapshot.sampleProcessResources()
 	snapshot.VCPUStats = c.vcpus.snapshot()
 
 	return snapshot

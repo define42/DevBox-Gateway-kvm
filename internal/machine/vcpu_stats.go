@@ -23,6 +23,7 @@ func (m *Machine) EnableVCPUTelemetry(c *telemetry.Collector) {
 	}
 	m.vcpuStats = make([]vcpuMonitor, len(m.vcpuFds))
 	if available, err := kvm.CheckExtension(m.kvmFd, kvm.CapBinaryStatsFD); err == nil && available != 0 {
+		m.vmStats, _ = kvm.OpenVMStats(m.vmFd)
 		for cpu, fd := range m.vcpuFds {
 			m.vcpuStats[cpu].reader, _ = kvm.OpenVCPUStats(fd)
 		}
@@ -35,6 +36,9 @@ func (m *Machine) closeVCPUStats() {
 		return
 	}
 	m.detachVCPUs()
+	if m.vmStats != nil {
+		_ = m.vmStats.Close()
+	}
 	for i := range m.vcpuStats {
 		if reader := m.vcpuStats[i].reader; reader != nil {
 			_ = reader.Close()
@@ -42,7 +46,7 @@ func (m *Machine) closeVCPUStats() {
 	}
 }
 
-func (m *Machine) sampleVCPUs() []telemetry.VCPUCounters {
+func (m *Machine) sampleVCPUs() ([]telemetry.VCPUCounters, *telemetry.PageMappings) {
 	rows := make([]telemetry.VCPUCounters, len(m.vcpuStats))
 	for i := range m.vcpuStats {
 		v := &m.vcpuStats[i]
@@ -54,6 +58,7 @@ func (m *Machine) sampleVCPUs() []telemetry.VCPUCounters {
 		}
 		rows[i] = telemetry.VCPUCounters{
 			CPUTimeNS: m.vcpuTime(i), UserspaceReturns: new(v.returns.Load()),
+			PFTaken: stats.PFTaken, PFFixed: stats.PFFixed, TLBFlush: stats.TLBFlush,
 			Exits: stats.Exits, IOExits: stats.IOExits, MMIOExits: stats.MMIOExits,
 			IRQExits: stats.IRQExits, IRQInjections: stats.IRQInjections, HaltExits: stats.HaltExits,
 			HaltPollSuccessNS: stats.HaltPollSuccessNS, HaltPollFailNS: stats.HaltPollFailNS,
@@ -62,7 +67,14 @@ func (m *Machine) sampleVCPUs() []telemetry.VCPUCounters {
 		}
 	}
 
-	return rows
+	var mappings *telemetry.PageMappings
+	if m.vmStats != nil {
+		if vm, err := m.vmStats.Read(); err == nil {
+			mappings = &telemetry.PageMappings{Pages4K: vm.Pages4K, Pages2M: vm.Pages2M, Pages1G: vm.Pages1G}
+		}
+	}
+
+	return rows, mappings
 }
 
 // vcpuTime reads the locked Linux thread's CPU clock from the exporter. Keep

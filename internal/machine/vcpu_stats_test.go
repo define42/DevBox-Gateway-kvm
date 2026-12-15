@@ -25,7 +25,7 @@ func TestVCPUTelemetryWithoutKernelStats(t *testing.T) {
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if s.VCPUStats == nil || len(s.VCPUStats.CPUs) != 2 {
+	if s.VCPUStats == nil || s.VCPUStats.Mappings != nil || len(s.VCPUStats.CPUs) != 2 {
 		t.Fatal("expected a row for each CPU")
 	}
 	for i, v := range s.VCPUStats.CPUs {
@@ -77,6 +77,11 @@ func TestVCPUTelemetryWhileRunning(t *testing.T) {
 			t.Fatalf("vCPU counters did not advance: %+v", s)
 		}
 	}
+	if m.vmStats != nil {
+		if sample := c.Snapshot(); sample.VCPUStats.Mappings == nil || sample.Validate() != nil {
+			t.Fatal("VM mapping gauges missing or invalid while vCPU running")
+		}
+	}
 	if err := m.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +90,11 @@ func TestVCPUTelemetryWhileRunning(t *testing.T) {
 	}
 	if c.Snapshot().VCPUStats != nil {
 		t.Fatal("retained dead vCPU sampler")
+	}
+	if m.vmStats != nil {
+		if _, err := m.vmStats.Read(); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("VM statistics descriptor not released: %v", err)
+		}
 	}
 	if reader != nil {
 		if _, err := reader.Read(); !errors.Is(err, os.ErrClosed) {
