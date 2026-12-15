@@ -8,7 +8,7 @@ import (
 func TestEnvironmentExcludesServiceSecrets(t *testing.T) {
 	t.Parallel()
 	got := Environment([]string{
-		"LDAP_PASSWORD=secret", "AUTH_FILE=/secret", "LD_PRELOAD=/evil.so",
+		"TEST_PASSWORD=secret", "FIDO_ATTESTATION_CA=/secret", "LD_PRELOAD=/evil.so",
 		"VM_CGROUP_ROOT=/control", "LANG=C", "NVIDIA_VISIBLE_DEVICES=all",
 		"NVIDIA_DRIVER_CAPABILITIES=graphics,utility",
 	})

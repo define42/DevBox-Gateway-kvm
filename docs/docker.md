@@ -20,12 +20,11 @@ Landlock ABI 6 enabled, seccomp, and the delegated memory and pids controllers
 described below. See [worker confinement](worker-sandbox.md). If Linux itself
 runs in a VM, nested virtualization must be enabled.
 
-## Start the gateway and LDAP with Compose
+## Start the gateway with Compose
 
-The root Compose stack builds the gateway and starts the bundled development
-LDAP directory. No desktop image is needed to start it. Compose bind-mounts one
-private host directory at `/var/lib/devbox-kvm` for all gateway state and deliberately
-does not create the source directory.
+The Compose stack builds a single gateway container. No desktop image is needed
+at startup. Compose bind-mounts one private host directory at `/var/lib/devbox-kvm`
+for all gateway state. Create the source directory before starting Compose.
 
 For a fresh deployment, use a new, empty, dedicated directory. On rootful Docker
 without user-namespace remapping, create the default path with:
@@ -48,15 +47,19 @@ Do not point this setting at unrelated or non-empty data. An old
 migrates it automatically; selecting this host path starts with the state found
 at that path.
 
-Then run from the repository root on a host with **systemd 254 or newer**,
-**cgroup v2**, and **rootful Docker using the systemd cgroup driver without UID
-remapping**:
+Set `GATEWAY_HOST` to the permanent DNS hostname before the first start,
+or leave `localhost` for local use. The hostname becomes the WebAuthn relying
+party ID. Run these commands from the repository root on a host with **systemd
+254 or newer**, **cgroup v2** and **rootful Docker using the systemd cgroup
+driver without UID remapping**. Run `accounts init` once for a fresh database.
+Keep the printed enrollment code private and use it within ten minutes.
 
 ```bash
 sudo ./docker/setup-cgroup.sh
 ./docker/configure.sh
+docker compose run --rm --build gateway accounts init -user administrator
 docker compose -f compose.yaml -f compose.cgroup.yaml up --build -d gateway
-docker compose -f compose.yaml -f compose.cgroup.yaml logs -f gateway ldap
+docker compose -f compose.yaml -f compose.cgroup.yaml logs -f gateway
 ```
 
 The first helper installs persistent host cgroup delegation; it does not restart
@@ -74,8 +77,8 @@ rendering and encoding using:
 make docker
 ```
 
-This runs `docker/configure.sh` and starts the gateway and LDAP with only
-`compose.yaml` and `compose.cgroup.yaml`.
+This runs `docker/configure.sh` and starts the gateway with `compose.yaml`
+and `compose.cgroup.yaml`.
 The helper preserves `.env` settings, and host Go is not required. Both
 `make docker` and its compatibility alias `make docker-purego` build the same
 static Go application and bundled Go H.264 encoder.
@@ -107,28 +110,25 @@ Old gateway firmware environment settings are ignored and may be removed;
 remove obsolete firmware flags from startup commands. See the
 [configuration migration notes](configuration.md#compose-and-existing-deployments).
 
-`docker compose restart` reuses the existing binary. If an older image reports
-`choose either -ldap-url or -auth-file: invalid command arguments` after the
-environment configuration migration, it may be ignoring the new variables;
-that message does not necessarily mean both authentication methods are set.
+`docker compose restart` reuses the existing binary.
 
-Open **https://localhost:8443** and accept the locally generated self-signed
-certificate in your browser and RDP client. Sign in as **`administrator`** with
-password **`dogood`**, open **Admin → Base Images**, and upload a compatible
+Trust the [gateway certificate](#tls-and-acme) on your client and open
+**https://localhost:8443** or the configured HTTPS address. Choose
+**Register a security key**, [enroll the first administrator and a backup key](gateway.md#accounts-and-security-keys)
+and select **Sign in with a passkey**. Invite users from **Security**.
+Open **Admin → Base Images** and upload a compatible
 `.qcow2` or `.qcow2.zst` desktop image. The gateway decompresses `.qcow2.zst`
 files during upload. The built-in Go importer validates the disk and normalizes
 any DEFLATE- or Zstd-compressed clusters. VM creation becomes available once
 an administrator has uploaded a template.
 
-Then sign in as `johndoe` or `testuser` (also password **`dogood`**), select
-**Create DevBox**, and choose an uploaded image. Enter and confirm a unique
-[guest password](gateway.md#create-and-connect-to-a-desktop) for Linux.
-Use your gateway password at the RDP client's prompt and your guest password
-at the Linux login screen. See the
+Select **Create DevBox** and choose an uploaded image. Set a unique
+[DevBox password](gateway.md#create-and-connect-to-a-desktop) for that VM.
+Use it at the RDP prompt and the Linux login screen. After creation, the two
+passwords change independently. See the
 [sample desktop](../README.md#prepare-the-sample-desktop) and
 [image requirements](gateway.md#shared-base-images-and-administration) for
-compatible templates. The demo gateway credentials are public. The gateway
-is published only on host loopback by default, and LDAP has no published host port.
+compatible templates. The gateway is published only on host loopback by default.
 
 Select **Performance** beside your desktop to view its host-process CPU/memory,
 active encoder, sent frames, and encoding/transport timings. The panel refreshes
@@ -159,27 +159,25 @@ The gateway manages its own certificate: by default it generates and persists a
 self-signed identity for the hostname in `PUBLIC_ADDRESS` (by default,
 `GATEWAY_HOST`). It can instead load a supplied PEM pair or obtain and renew an
 ACME certificate. See [TLS and ACME](#tls-and-acme) below.
-The generated certificate is refreshed at startup when it expires or the
-configured public hostname changes, preserving its private key. There is no separate certificate-initialization
-service.
+The gateway refreshes an expired generated certificate at startup. Keep
+the WebAuthn hostname stable. To restrict sign-in to approved hardware,
+mount the attestation root certificates read-only and set both
+[authenticator policy variables](configuration.md#authentication-and-sessions).
 
-LDAP generates its own private TLS identity before starting. Its public
-certificate is shared with the gateway through a separate read-only mount; the
-LDAP private key stays in the LDAP container's volume. Compose waits for a
-verified LDAP TLS handshake before starting the gateway.
+Account records, key registrations, RDP password verifiers and VM ownership
+are stored in `accounts.db` beneath the selected host storage root. For
+recovery after losing administrator access or missing the ten-minute setup
+window, shut down desktops, stop the gateway, and issue a new code. This
+revokes all previous keys and enrollment codes for the administrator.
 
-The stack uses one host bind mount for gateway state and two named volumes for
-LDAP:
+```bash
+docker compose stop gateway
+docker compose run --rm gateway accounts recover -user administrator
+docker compose -f compose.yaml -f compose.cgroup.yaml up -d gateway
+```
 
-| Storage | Contents |
-| --- | --- |
-| `${GATEWAY_STORAGE_PATH:-/srv/devbox-storage}` mounted at `/var/lib/devbox-kvm` | Desktop state, uploaded images, gateway TLS identity, and ACME storage |
-| `ldap-tls` | LDAP certificate/key and directory configuration |
-| `ldap-ca` | LDAP public certificate shared with the gateway |
-
-Compose prefixes the two LDAP volume names with its project name,
-`devbox-gateway-kvm`. All gateway state lives beneath the selected host storage
-root. Uploaded QCOW2 templates and their metadata are under `images/`; each VM's
+Repeat enrollment using the new code. Keep the state directory intact.
+Uploaded QCOW2 templates and their metadata are under `images/`. Each VM's
 independent QCOW2 disk is `vms/<id>/disk.img`, alongside its other per-VM state.
 The root also holds the generated gateway TLS identity and `acme/` state. The
 catalog and desktop state survive container rebuilds and restarts. Removing a
@@ -188,10 +186,8 @@ gateway may use this directory at a time. Back it up with the gateway stopped.
 
 `GATEWAY_BIND`, `GATEWAY_HOST`, and `GATEWAY_PORT` default to `127.0.0.1`,
 `localhost`, and `8443`. The public hostname and port also appear in downloaded
-RDP files. For remote access, replace the demo directory credentials, configure
-ACME or TLS trusted by your clients, and set a reachable public hostname and bind
-address. The gateway's built-in self-signed mode also works on LAN addresses;
-clients must explicitly trust that certificate.
+RDP files. For remote access, configure ACME or TLS trusted by your clients
+and set a reachable public hostname and bind address before first startup.
 
 All gateway settings are passed through environment variables from `.env` or
 the shell. [H.264 pacing](runtime.md#rdp-graphics-pacing) automatically raises
@@ -211,20 +207,17 @@ and defaults. The native executable does not load `.env`; Compose passes these
 values into its environment.
 
 ```bash
-docker compose stop         # Stop the gateway and LDAP; retain containers and data
-docker compose start        # Start the existing services again
-docker compose down         # Remove containers/network; retain the host bind and LDAP volumes
+docker compose stop         # Stop the gateway and retain its container and data
+docker compose start        # Start the existing gateway again
+docker compose down         # Remove the container and network, keeping the host bind
 ```
 
-`docker compose down -v` removes the `ldap-tls` and `ldap-ca` named volumes, but
-does not remove files in the host directory selected by `GATEWAY_STORAGE_PATH`.
-It can therefore destroy LDAP configuration and identity material even though
-gateway desktops, images, and gateway TLS/ACME state remain in the host bind.
+Data remains in the host directory selected by `GATEWAY_STORAGE_PATH`.
 The Compose gateway receives 45 seconds to finish shutdown. Shut down desktops
 from their graphical sessions or the dashboard first when guest application
 state matters.
 
-This stack is separate from the native `make gateway` / `make ldap` workflow.
+This stack is separate from the native `make gateway` workflow.
 Stop whichever gateway currently uses port 8443 before starting the other, or
 choose a different `GATEWAY_PORT` for Compose.
 
@@ -269,14 +262,6 @@ combine supplied certificates with `ACME_ENABLE=true`. Supplied identities are
 never modified. Keep the gateway storage directory when rebuilding or
 restarting.
 
-When upgrading from the older three-service stack, use
-`docker compose up --build -d --remove-orphans` to remove the obsolete
-`certificates` container. The old `gateway-tls` volume is no longer used and is
-not deleted. To retain that exact frontend certificate, mount it read-only and
-configure its `cert.pem` and `key.pem` as a supplied pair. Existing LDAP keys,
-and directory configuration remain in their named volumes. Existing image
-templates and VM disks remain only where they were stored: Compose does not
-migrate the legacy `gateway-state` named volume into `GATEWAY_STORAGE_PATH`.
 
 ## Build and inspect
 
@@ -312,8 +297,8 @@ settings as the Compose overlay. Complete the
 on the supported rootful Docker/systemd host before starting it. Without valid
 delegation, the gateway exits during startup checks.
 
-The example below uses an external LDAP directory and a TLS certificate trusted
-by the clients. Replace the example hostname, directory settings, and host paths.
+The example uses a TLS certificate trusted by the clients. Replace the
+hostname and host paths before the first start.
 Use regular PEM files, not symlinks. The private key must be owned by UID 10001
 and have no group or other permissions (for example, mode `0600`). The certificate
 must be readable by UID 10001, and its directories must allow traversal. A
@@ -327,6 +312,10 @@ directory for this rootful, non-remapped example:
 ```bash
 sudo ./docker/setup-cgroup.sh
 sudo install -d -m 0700 -o 10001 -g 10001 /srv/devbox-storage
+
+docker run --rm \
+  --mount type=bind,source=/srv/devbox-storage,target=/var/lib/devbox-kvm \
+  devbox-gateway-kvm:local accounts init -user administrator
 
 docker run -d --name devbox-gateway-kvm \
   --restart unless-stopped \
@@ -345,28 +334,15 @@ docker run -d --name devbox-gateway-kvm \
   --env PUBLIC_ADDRESS=desktops.example.com:8443 \
   --env CERT_FILE=/etc/devbox-kvm/tls/fullchain.pem \
   --env KEY_FILE=/etc/devbox-kvm/tls/key.pem \
-  --env LDAP_URL=ldaps://directory.example.com \
-  --env LDAP_BASE_DN=dc=example,dc=com \
-  --env LDAP_USER_DOMAIN=example.com \
-  --env LDAP_USERNAME_ATTRIBUTE=sAMAccountName \
-  --env LDAP_USER_FILTER='(userPrincipalName=%s)' \
-  --env LDAP_REQUIRED_GROUP='CN=Desktop Users,OU=Groups,DC=example,DC=com' \
-  --env ADMIN_GROUP='CN=Desktop Admins,OU=Groups,DC=example,DC=com' \
   devbox-gateway-kvm:local
 ```
 
 For rootless Docker or user-namespace remapping, use the mapped host UID/GID for
 container UID/GID 10001 instead of copying the ownership command unchanged.
 
-This LDAP example uses Active Directory attributes. Adjust them for your
-directory as described in [LDAP configuration](gateway.md#ldap-and-remote-access).
-For a private LDAP CA, also mount its PEM file read-only and pass its container
-path with `LDAP_CA_FILE`. The directory address must be reachable from the
-container; `127.0.0.1` refers to the container itself.
-
-Open **https://desktops.example.com:8443**, sign in with an account in the
-configured administrator group, and upload your first template under
-**Admin → Base Images**. HTTPS and RDP share TCP port 8443;
+Open **https://desktops.example.com:8443** and use the printed code for
+[administrator enrollment](gateway.md#accounts-and-security-keys). Upload
+your first template under **Admin → Base Images**. HTTPS and RDP share TCP port 8443, so
 both clients must reach this published port using the configured hostname. A
 normal HTTP reverse proxy cannot carry the RDP connection. Browser and RDP
 connections must preserve the same client source address.

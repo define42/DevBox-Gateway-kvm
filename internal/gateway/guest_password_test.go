@@ -36,7 +36,7 @@ func TestCreationRequiresGuestPassword(t *testing.T) {
 		{"only spaces", []string{strings.Repeat(" ", 12)}, []string{strings.Repeat(" ", 12)}},
 		{"control", []string{valid + "\x00"}, []string{valid + "\x00"}},
 		{"invalid UTF-8", []string{valid + "\xff"}, []string{valid + "\xff"}},
-		{"login password", []string{"test-password"}, []string{"test-password"}},
+		{"RDP field overflow", []string{strings.Repeat("x", 256)}, []string{strings.Repeat("x", 256)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -78,14 +78,15 @@ func TestGuestPasswordChecksAreSessionBound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		key, second, ok := s.store.session(other, "127.0.0.1")
-		if !ok || sess.loginPasswordTag == second.loginPasswordTag {
-			t.Fatal("sessions share a password tag")
+		key, _, ok := s.store.session(other, "127.0.0.1")
+		if !ok || other == raw {
+			t.Fatal("expected independent sessions")
 		}
-		form := desktopForm(sess.csrf, "work", "", "test-password")
+		form := desktopForm(sess.csrf, "work", "", "desktop-password")
+		first, _ := tokenKey(raw)
 		for range 10 {
-			if w := webRequest(s, http.MethodPost, "/vms", raw, form); w.Code != http.StatusBadRequest {
-				t.Fatalf("expected rejection, got %d", w.Code)
+			if !s.store.allowGuestPasswordCheck(first) {
+				t.Fatal("check rejected early")
 			}
 		}
 		if w := webRequest(s, http.MethodPost, "/vms", raw, form); w.Code != http.StatusTooManyRequests {
@@ -95,8 +96,8 @@ func TestGuestPasswordChecksAreSessionBound(t *testing.T) {
 			t.Fatal("guest checks exhausted the budget for other sessions or gateway logins")
 		}
 		time.Sleep(time.Minute)
-		if w := webRequest(s, http.MethodPost, "/vms", raw, form); w.Code != http.StatusBadRequest || b.passwordHash != "" {
-			t.Fatal("comparison window did not reset or password reuse succeeded")
+		if !s.store.allowGuestPasswordCheck(first) || b.passwordHash != "" {
+			t.Fatal("password hashing budget did not reset")
 		}
 	})
 }

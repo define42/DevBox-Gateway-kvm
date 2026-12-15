@@ -67,6 +67,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Install pinned browser driver for the virtual FIDO2 test key
+        shell: pwsh
+        run: npm ci --prefix scripts/rdp-windows --ignore-scripts --no-audit --no-fund
       - name: Build Microsoft client harness
         shell: pwsh
         run: ./scripts/rdp-windows/Build.ps1
@@ -76,7 +79,8 @@ jobs:
           RDP_TEST_URL: ${{ matrix.mode == 'h264' && vars.RDP_TEST_H264_URL || vars.RDP_TEST_BITMAP_URL }}
           RDP_TEST_VM_ID: ${{ matrix.mode == 'h264' && vars.RDP_TEST_H264_VM_ID || vars.RDP_TEST_BITMAP_VM_ID }}
           RDP_TEST_USERNAME: ${{ secrets.RDP_TEST_USERNAME }}
-          RDP_TEST_PASSWORD: ${{ secrets.RDP_TEST_PASSWORD }}
+          RDP_TEST_PASSKEY: ${{ secrets[format('RDP_TEST_{0}_PASSKEY', matrix.mode == 'h264' && 'H264' || 'BITMAP')] }}
+          RDP_TEST_PASSWORD: ${{ secrets[format('RDP_TEST_{0}_PASSWORD', matrix.mode == 'h264' && 'H264' || 'BITMAP')] }}
           RDP_TEST_MODE: ${{ matrix.mode }}
           RDP_TEST_OUTPUT: ${{ runner.temp }}/rdp-results
         run: ./scripts/rdp-windows/Run.ps1

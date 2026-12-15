@@ -84,14 +84,14 @@ func (m *Manager) Delete(ctx context.Context, owner, id string) error {
 	delete(m.vms, id)
 	m.mu.Unlock()
 	v.record.State = "deleted"
-	if err := m.cleanupDeletedVM(staging); err != nil {
+	if err := m.cleanupStagedVM(staging, id); err != nil {
 		return fmt.Errorf("desktop removed from inventory; file cleanup pending: %w", err)
 	}
 
 	return nil
 }
 
-func (m *Manager) cleanupDeletedVM(dir string) error {
+func (m *Manager) cleanupStagedVM(dir, id string) error {
 	if err := checkPrivateDirectory(dir); err != nil {
 		return err
 	}
@@ -101,6 +101,16 @@ func (m *Manager) cleanupDeletedVM(dir string) error {
 	// during startup: a process restart does not make an earlier rename durable.
 	if err := files.SyncDirectory(root); err != nil {
 		return fmt.Errorf("persist desktop deletion: %w", err)
+	}
+	// A crash before the sync can resurrect the live directory. Only now
+	// is it safe to remove its verifier. Keep the marker if SQLite fails.
+	if accounts := m.config.Accounts; accounts != nil {
+		if _, err := os.Lstat(m.directory(id)); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("cannot confirm absence of live VM: %w", ErrConflict)
+		}
+		if err := accounts.forgetVM(m.ctx, id); err != nil {
+			return fmt.Errorf("remove desktop password: %w", err)
+		}
 	}
 	removeErr := files.RemoveAll(dir)
 

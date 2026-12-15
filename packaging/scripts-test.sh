@@ -149,8 +149,7 @@ esac
 
     def launch(values=None):
         logfile.write_text("")
-        settings = dict(environment, LDAP_URL="ldaps://directory.example.com", AUTH_FILE="",
-                        VM_CGROUP_ROOT="/must-not-be-used", PACKAGE_TEST_FAIL="",
+        settings = dict(environment, VM_CGROUP_ROOT="/must-not-be-used", PACKAGE_TEST_FAIL="",
                         PACKAGE_TEST_UID="987", PACKAGE_TEST_USER="devbox-kvm",
                         PACKAGE_TEST_FILESYSTEM="cgroup2fs", PACKAGE_TEST_GATEWAY_EXIT="0")
         settings.update(values or {})
@@ -171,7 +170,6 @@ esac
         ({"PACKAGE_TEST_USER": "somebody"}, None, "start the gateway with systemctl"),
         ({"PACKAGE_TEST_FAIL": "id-u"}, None, "cannot determine the service UID"),
         ({"PACKAGE_TEST_FAIL": "id-un"}, None, "cannot resolve the service user"),
-        ({"LDAP_URL": ""}, None, "configure LDAP_URL and LDAP_BASE_DN"),
         ({}, lambda: cgroup.write_text("0::/unrelated.service\n"), "requires systemd 254+"),
         ({}, cgroup.unlink, "cannot read the service cgroup membership"),
         ({"PACKAGE_TEST_FAIL": "stat"}, None, "cannot inspect the service cgroup"),

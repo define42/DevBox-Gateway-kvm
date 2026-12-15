@@ -202,7 +202,9 @@
     imageMessage.hidden = true;
     notice({ start: "Starting DevBox...", stop: "Requesting graceful shutdown...", "delete-vm": "Removing DevBox...", "delete-image": "Removing base image..." }[action]);
     try {
-      const response = await fetch(form.action, { method: "POST", credentials: "same-origin", cache: "no-store", body });
+      const verification = await window.devboxVerify();
+      const response = await fetch(form.action, { method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "X-DevBox-Verification": verification }, body });
       if (sessionExpired(response.status, response.url)) return;
       if (!response.ok) throw new Error(responseError(await response.text(), response.status));
       if (!updateInventory(await response.text())) return;
@@ -228,7 +230,7 @@
     notice("Upload complete. Validating and preparing the base image...");
   }
 
-  uploadForm.addEventListener("submit", (event) => {
+  uploadForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (pending) return;
     const file = fileInput.files[0];
@@ -246,6 +248,16 @@
     // Construct before disabling the file control. DOM order sends csrf first,
     // followed by the image, so the server can authenticate before streaming it.
     const body = new FormData(uploadForm);
+    let verification;
+    busy(true);
+    try {
+      verification = await window.devboxVerify();
+    } catch (error) {
+      imageError(error.message);
+      return;
+    } finally {
+      busy(false);
+    }
     const xhr = new XMLHttpRequest();
     let transferComplete = false;
     const prepareImage = () => {
@@ -310,6 +322,7 @@
     // Register upload listeners before open for browser compatibility.
     xhr.open("POST", uploadForm.action);
     xhr.setRequestHeader("X-CSRF-Token", uploadForm.elements.csrf.value);
+    xhr.setRequestHeader("X-DevBox-Verification", verification);
     xhr.send(body);
   });
 

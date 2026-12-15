@@ -49,9 +49,13 @@ _linux/
 # Native Gateway private state and standalone generated credentials.
 /.devbox-kvm-gateway/
 *.credentials.json
+accounts.db
+accounts.db-*
 *.rdp
+/scripts/rdp-windows/node_modules/
+*.passkey.json
 
-# Local LDAP development TLS identity (generated, never committed).
+# Retired demo TLS keys can still exist in upgraded checkouts.
 /testldap/.tls/
 
 # Local Compose configuration.

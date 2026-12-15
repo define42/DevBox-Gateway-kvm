@@ -6,7 +6,7 @@
 
 - Module: github.com/define42/DevBox-Gateway-kvm; executable: devbox-kvm.
 - Application entry points are at the repository root. The commands are serve,
-  boot, probe, seed, and auth-user; use each command's -help for current flags.
+  boot, probe, seed and accounts. Use each command's -help for current flags.
 - Package releases publish Linux amd64 DEB/RPM packages and checksums.
   Separate [GNOME releases](images/README.md) provide compressed QCOW2
   desktop images, checksums and manifests. Packages install
@@ -21,7 +21,7 @@
   motion when processing time and client feedback allow.
 - Source builds require Go 1.27.5 or newer. Running guests requires Linux KVM
   access, Linux 6.12+ with Landlock ABI 6 and seccomp, and cgroup v2. The packaged
-  service additionally requires systemd 254+ and an external LDAP directory.
+  service additionally requires systemd 254+.
 - This is experimental software, not a production security boundary.
 
 ## Runtime boundaries
@@ -30,9 +30,12 @@
   private writable disk and firmware-variable files, plus a read-only cloud-init
   seed. The gateway authenticates connections and proxies RDP to a private
   worker Unix socket.
-- Browser and RDP sign-in use the current gateway password. Create DevBox
-  requires a separate guest password for Linux login and sudo. Existing VMs
-  retain their current guest passwords.
+- Browser sign-in uses FIDO2/WebAuthn. Initialize accounts.db once with
+  accounts init, configure a permanent hostname and enroll two administrator
+  credentials. See [account setup and recovery](docs/gateway.md#accounts-and-security-keys).
+- Create DevBox initializes the VM-specific RDP password and Linux password
+  from one input. RDP checks Argon2id and a single-use grant. Linux uses the
+  cloud-init account. Changing one password leaves the other unchanged.
 - Starting managed desktops requires a delegated cgroup v2 memory hierarchy via
   VM_CGROUP_ROOT. The packaged systemd service creates private delegation
   automatically. KVM access alone is not sufficient.

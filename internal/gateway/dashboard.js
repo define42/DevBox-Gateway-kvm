@@ -740,7 +740,7 @@
         download.click();
         download.remove();
         window.setTimeout(() => URL.revokeObjectURL(objectURL), 60000);
-        notice("RDP file downloaded. Open it within two minutes and keep this page signed in. In Remote Desktop, keep the supplied username and enter your gateway password. At the desktop sign-in screen, use your DevBox password.", "success");
+        notice("RDP file downloaded. Open it within two minutes and keep this page signed in. In Remote Desktop, keep the supplied username and enter the RDP password you set for this DevBox. Linux may ask for its own password.", "success");
       } else {
         const mediaType = (response.headers.get("Content-Type") || "").split(";", 1)[0].trim().toLowerCase();
         if (action === "create" && mediaType === "application/x-ndjson") {

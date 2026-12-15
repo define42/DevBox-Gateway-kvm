@@ -17,53 +17,6 @@ import (
 	"github.com/define42/DevBox-Gateway-kvm/internal/gateway"
 )
 
-func TestAuthUserPrivateAndUsable(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	auth := filepath.Join(dir, "auth.json")
-	var output bytes.Buffer
-	if err := runAuthUser([]string{"-user", "developer", "-out", auth}, strings.NewReader(""), &output); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(auth + ".credentials.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var credentials localCredential
-	if err := json.Unmarshal(data, &credentials); err != nil {
-		t.Fatal(err)
-	}
-	authenticator, err := gateway.NewStaticAuthenticator(auth)
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, err := authenticator.Authenticate(t.Context(), credentials.Username, credentials.Password)
-	if err != nil || owner != "developer" {
-		t.Fatalf("authenticate: owner %q, error %v", owner, err)
-	}
-	if strings.Contains(output.String(), credentials.Password) {
-		t.Fatal("password printed in command output")
-	}
-	for _, path := range []string{auth, auth + ".credentials.json"} {
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("%s permissions %v", path, info.Mode())
-		}
-	}
-	before := append([]byte(nil), data...)
-	err = runAuthUser([]string{"-user", "developer", "-out", auth}, strings.NewReader(""), io.Discard)
-	if !errors.Is(err, os.ErrExist) {
-		t.Fatalf("overwrite: %v", err)
-	}
-	after, err := os.ReadFile(auth + ".credentials.json")
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatal("existing credentials changed")
-	}
-}
-
 func TestSeedRawAndGenerated(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -127,9 +80,8 @@ func TestPublishFailurePreservesExistingFiles(t *testing.T) {
 func TestGatewayCommandRejectsUnsafeConfiguration(t *testing.T) {
 	clearServeEnvironment(t)
 	for _, args := range [][]string{
-		{},
-		{"-auth-file", "missing", "-ldap-url", "ldaps://example.com"},
-		{"-auth-file", "missing", "-listen", "0.0.0.0:8443"},
+		{"-fido-attestation-ca", "roots.pem"},
+		{"-fido-allowed-aaguids", "11111111-2222-3333-4444-555555555555"},
 		{"unexpected"},
 	} {
 		if err := runServe(context.Background(), args, io.Discard); !errors.Is(err, errCommandUsage) {

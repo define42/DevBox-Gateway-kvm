@@ -136,14 +136,14 @@ tree status and build time.
    template instead, point `BASE_IMAGE` (`GATEWAY_IMAGE` with `make gateway`)
    at the absolute path of the **uncompressed** `.qcow2` file. The gateway
    process needs read access to that file.
-2. Select the image in **Create DevBox**, enter and confirm a separate
-   [guest password](../docs/gateway.md#create-and-connect-to-a-desktop), then
+2. Select the image in **Create DevBox**, enter and confirm a unique
+   [DevBox password](../docs/gateway.md#create-and-connect-to-a-desktop), then
    create and start the VM. The gateway supplies a NoCloud disk with the user's
    Linux account, guest password hash, keyboard and DHCP configuration. Allow
    first boot to finish.
 3. Download the RDP profile and open it in a Remote Desktop client while staying
-   signed in to the dashboard. Use your current gateway password at the RDP
-   prompt and your guest password at the GNOME login screen. The smoke test
+   signed in to the dashboard. Use the DevBox password at the RDP prompt
+   and the GNOME login screen. You can later change them independently. The smoke test
    stops at the greeter. For an interactive check, open
    Terminal from Activities and run the following commands.
 

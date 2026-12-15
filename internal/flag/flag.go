@@ -13,7 +13,7 @@ import (
 	"github.com/define42/DevBox-Gateway-kvm/internal/usernet"
 )
 
-var ErrorInvalidSubcommands = errors.New("expected 'boot', 'probe', 'serve', 'seed', or 'auth-user' subcommands")
+var ErrorInvalidSubcommands = errors.New("expected 'boot', 'probe', 'serve', 'seed', or 'accounts' subcommands")
 
 var ErrRDPOptions = errors.New("RDP certificate and key must be provided together with gateway-internal -rdp-fd")
 

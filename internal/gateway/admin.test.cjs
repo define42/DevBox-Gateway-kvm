@@ -9,7 +9,7 @@ const vm = require("node:vm");
 
 const source = readFileSync(path.join(__dirname, "admin.js"), "utf8");
 
-function fixture() {
+function fixture(verify = async () => "fresh-assertion") {
   let document;
   function element() {
     return {
@@ -22,7 +22,7 @@ function fixture() {
       replaceChildren(...children) { this.childNodes = children; },
       contains() { return false; },
       focus() { document.activeElement = this; },
-      dispatch(name) { this.listeners[name]({ preventDefault() {}, target: this }); },
+      dispatch(name) { return this.listeners[name]({ preventDefault() {}, target: this }); },
     };
   }
 
@@ -118,6 +118,7 @@ function fixture() {
       }
     },
     window: {
+      devboxVerify: verify,
       addEventListener() {}, setInterval() {},
       location: { assign() {}, reload() {} },
     },
@@ -126,7 +127,7 @@ function fixture() {
 
   return {
     nodes, form, file, bar, controls, requests,
-    start() { form.dispatch("submit"); return requests.at(-1); },
+    async start() { await form.dispatch("submit"); return requests.at(-1); },
     notice() { return nodes["action-area"].childNodes[0].textContent; },
   };
 }
@@ -148,33 +149,34 @@ function assertFinished(f) {
   assert.deepEqual(f.controls.map((control) => control.disabled), [false, false, false, true]);
 }
 
-test("upload handlers are attached before opening the request", () => {
+test("upload handlers are attached before opening the request", async () => {
   const f = fixture();
-  const xhr = f.start();
+  const xhr = await f.start();
   assert.equal(typeof xhr.uploadHandlersAtOpen.progress, "function");
   assert.equal(typeof xhr.uploadHandlersAtOpen.load, "function");
   assert.equal(xhr.method, "POST");
   assert.equal(xhr.url, f.form.action);
   assert.equal(xhr.headers["X-CSRF-Token"], "csrf-token");
+  assert.equal(xhr.headers["X-DevBox-Verification"], "fresh-assertion");
   assert.equal(f.file.disabled, true);
   assert.equal(f.nodes["image-upload-cancel"].disabled, false);
 });
 
-test("the image picker and upload handler accept standalone and Zstandard QCOW2 images", () => {
+test("the image picker and upload handler accept standalone and Zstandard QCOW2 images", async () => {
   const html = readFileSync(path.join(__dirname, "admin.html"), "utf8");
   const accept = html.match(/<input[^>]*id="image-file"[^>]*accept="([^"]+)"/)[1].split(",");
   for (const suffix of [".qcow2", ".qcow2.zst", ".img", ".raw"]) {
     assert.ok(accept.includes(suffix), suffix);
     const f = fixture();
     f.file.files[0].name = "base" + suffix;
-    assert.ok(f.start(), suffix);
+    assert.ok(await f.start(), suffix);
   }
 });
 
-test("compressed upload progress tracks the transfer until the gateway prepares the image", () => {
+test("compressed upload progress tracks the transfer until the gateway prepares the image", async () => {
   const f = fixture();
   f.file.files[0].name = "Ubuntu.QCOW2.ZST";
-  const xhr = f.start();
+  const xhr = await f.start();
   assert.match(f.nodes["image-progress-detail"].textContent, /gateway decompresses Ubuntu\.QCOW2\.ZST as it arrives/);
   xhr.progress(0, 0, false);
   assert.equal(f.nodes["image-progress-label"].textContent, "Uploading compressed image...");
@@ -188,7 +190,7 @@ test("compressed upload progress tracks the transfer until the gateway prepares 
   assert.equal(f.form.resets, 1);
 });
 
-test("unsupported, empty, or oversized compressed files fail before upload", () => {
+test("unsupported, empty, or oversized compressed files fail before upload", async () => {
   for (const [name, size, error] of [
     ["base.zst", 100, /\.qcow2\.zst/],
     ["base.img.zst", 100, /\.qcow2\.zst/],
@@ -198,15 +200,15 @@ test("unsupported, empty, or oversized compressed files fail before upload", () 
   ]) {
     const f = fixture();
     f.file.files = [{ name, size }];
-    f.start();
+    await f.start();
     assert.equal(f.requests.length, 0);
     assert.match(f.nodes["image-error"].textContent, error);
   }
 });
 
-test("an incomplete transfer never rounds up to 100 percent", () => {
+test("an incomplete transfer never rounds up to 100 percent", async () => {
   const f = fixture();
-  const xhr = f.start();
+  const xhr = await f.start();
   xhr.progress(500, 1000);
   assert.equal(f.bar.value, 50);
   xhr.progress(999, 1000);
@@ -215,10 +217,10 @@ test("an incomplete transfer never rounds up to 100 percent", () => {
   assert.equal(f.nodes["image-message"].hidden, true);
 });
 
-test("the last progress event immediately explains preparation while the server is still busy", () => {
+test("the last progress event immediately explains preparation while the server is still busy", async () => {
   for (const loaded of [1000, 1001]) {
     const f = fixture();
-    const xhr = f.start();
+    const xhr = await f.start();
     xhr.progress(loaded, 1000);
     assertPreparing(f);
     assert.match(f.notice(), /Validating and preparing/);
@@ -226,10 +228,10 @@ test("the last progress event immediately explains preparation while the server 
   }
 });
 
-test("unknown and zero totals remain indeterminate until the upload load event", () => {
+test("unknown and zero totals remain indeterminate until the upload load event", async () => {
   for (const [total, lengthComputable] of [[1000, false], [0, true]]) {
     const f = fixture();
-    const xhr = f.start();
+    const xhr = await f.start();
     xhr.progress(500, 1000);
     xhr.progress(0, total, lengthComputable);
     assert.equal(f.bar.attributes.value, undefined);
@@ -239,9 +241,9 @@ test("unknown and zero totals remain indeterminate until the upload load event",
   }
 });
 
-test("late progress cannot replace the preparation state", () => {
+test("late progress cannot replace the preparation state", async () => {
   const f = fixture();
-  const xhr = f.start();
+  const xhr = await f.start();
   xhr.upload.onload();
   xhr.progress(800, 1000);
   assertPreparing(f);
@@ -249,9 +251,9 @@ test("late progress cannot replace the preparation state", () => {
   assertPreparing(f);
 });
 
-test("only a successful server response adds the image and completes the import", () => {
+test("only a successful server response adds the image and completes the import", async () => {
   const f = fixture();
-  const xhr = f.start();
+  const xhr = await f.start();
   xhr.upload.onload();
   assertPreparing(f);
   assert.equal(f.nodes["image-list"].childNodes.length, 0);
@@ -263,10 +265,10 @@ test("only a successful server response adds the image and completes the import"
   assert.equal(f.form.resets, 1);
 });
 
-test("server rejection and connection failure release controls without claiming success", () => {
+test("server rejection and connection failure release controls without claiming success", async () => {
   for (const failure of ["response", "connection"]) {
     const f = fixture();
-    const xhr = f.start();
+    const xhr = await f.start();
     xhr.upload.onload();
     if (failure === "response") xhr.respond(422, "Invalid QCOW2 image");
     else xhr.fail();
@@ -278,14 +280,14 @@ test("server rejection and connection failure release controls without claiming 
   }
 });
 
-test("cancellation releases controls and retry starts with fresh transfer progress", () => {
+test("cancellation releases controls and retry starts with fresh transfer progress", async () => {
   const f = fixture();
-  const first = f.start();
+  const first = await f.start();
   first.upload.onload();
   f.nodes["image-upload-cancel"].dispatch("click");
   assertFinished(f);
   assert.match(f.nodes["image-message"].textContent, /Upload canceled/);
-  const retry = f.start();
+  const retry = await f.start();
   assert.notEqual(retry, first);
   assert.equal(f.bar.value, 0);
   assert.equal(f.nodes["image-progress-label"].textContent, "Uploading image...");
@@ -296,4 +298,12 @@ test("cancellation releases controls and retry starts with fresh transfer progre
   first.upload.onload();
   assert.equal(f.bar.value, 25);
   assert.equal(f.nodes["image-progress-label"].textContent, "Uploading image: 25%");
+});
+
+test("an aborted passkey verification prevents sending the image", async () => {
+  const f = fixture(async () => { throw new Error("Verification cancelled."); });
+  await f.start();
+  assert.equal(f.requests.length, 0);
+  assert.match(f.nodes["image-error"].textContent, /cancelled/);
+  assert.equal(f.file.disabled, false);
 });

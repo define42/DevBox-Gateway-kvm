@@ -100,7 +100,7 @@ function New-LocalProfile($Ready) {
     $token = '0' * 64
     return (@(
         ('full address:s:' + $Ready.address), 'username:s:rdp-smoke', ('loadbalanceinfo:s:' + $token),
-        'screen mode id:i:2', 'use multimon:i:0', 'session bpp:i:32', 'authentication level:i:2',
+        'screen mode id:i:2', 'use multimon:i:0', 'session bpp:i:32', 'authentication level:i:1',
         'enablecredsspsupport:i:1', 'negotiate security layer:i:1', 'prompt for credentials:i:1',
         'prompt for credentials on client:i:1', 'autoreconnection enabled:i:0', 'redirectclipboard:i:0',
         'audiomode:i:2', 'audiocapturemode:i:0'

@@ -14,15 +14,15 @@ standalone binary archives are no longer released.
 - Linux 6.12+ with Landlock ABI 6 enabled and seccomp.
 - systemd 254+ and cgroup v2 with memory and pids controllers. The packaged
   service creates a private delegated subtree for managed VM workers.
-- An external LDAP directory and sufficient RAM and disk space for desktops.
+- A browser supporting WebAuthn and two verified passkeys for the administrator.
+- Sufficient RAM and disk space for desktops.
   Each new desktop defaults to 2 vCPUs and 4 GiB RAM, plus 512 MiB of worker
   memory overhead.
 
 The package installs its system dependencies and creates the `devbox-kvm`
 service account. The systemd unit supplies KVM access through
 `SupplementaryGroups=kvm`; `id devbox-kvm` need not list that group because
-systemd adds it when starting the service. It does not install an LDAP directory
-or a desktop image. See the [image requirements](../README.md#host-and-image-requirements).
+systemd adds it when starting the service. Supply a compatible [desktop image](../README.md#host-and-image-requirements).
 
 ## Install and configure
 
@@ -50,25 +50,12 @@ before starting it:
 sudoedit /etc/devbox-kvm/devbox-kvm.env
 ```
 
-Set the LDAP search base, login attribute, and groups to match your directory.
-For example, a directory that identifies accounts by email address may use:
-
-```dotenv
-LDAP_URL=ldaps://directory.example.com:636
-LDAP_BASE_DN=dc=example,dc=com
-LDAP_USER_DOMAIN=example.com
-LDAP_USER_FILTER=(mail=%s)
-LDAP_USERNAME_ATTRIBUTE=mail
-LDAP_REQUIRED_GROUP=devbox-users
-ADMIN_GROUP=devbox-admins
-```
-
-Configure `ADMIN_GROUP` so an administrator can upload the first image.
-TLS verification uses system trust; set `LDAP_CA_FILE` to a CA PEM file readable
-by `devbox-kvm` if your directory uses a private CA. The environment file uses
-systemd `EnvironmentFile` syntax: `KEY=value`, without `export` or shell
-substitutions. See [LDAP and remote access](gateway.md#ldap-and-remote-access)
-and the [configuration reference](configuration.md) for directory-specific options.
+Choose a stable DNS hostname and port before first startup. The gateway
+stores its WebAuthn relying party ID in the account database. Configure
+`PUBLIC_ADDRESS` with the hostname users will enter in their browsers.
+Use systemd `EnvironmentFile` syntax with literal `KEY=value` assignments.
+Consult the [configuration reference](configuration.md#authentication-and-sessions)
+for optional restrictions on authenticator models.
 
 The default listener remains `127.0.0.1:8443`, with
 `PUBLIC_ADDRESS=localhost:8443`. For direct public access on port 443 with
@@ -87,15 +74,23 @@ instead supply a trusted TLS certificate/key pair using `CERT_FILE` and
 same raw TCP listener; an ordinary HTTP reverse proxy cannot carry both
 protocols. Ports 80 and 3389 are not required.
 
-Start the configured service and inspect its logs:
+On first installation, initialize the administrator as the owner of the
+fresh state directory. Keep the one-time enrollment code private. Start
+the service and enroll before the code expires in ten minutes.
 
 ```bash
+sudo -u devbox-kvm devbox-kvm accounts init -data-dir /var/lib/devbox-kvm -user administrator
 sudo systemctl enable --now devbox-kvm
 sudo systemctl status devbox-kvm
 sudo journalctl -u devbox-kvm -f
 ```
 
-Open the configured HTTPS address and sign in with an LDAP administrator account.
+Trust the configured certificate, open the HTTPS address and select
+**Register a security key**. [Enroll the primary and backup administrator keys](gateway.md#accounts-and-security-keys)
+and sign in with a passkey. For a lost key or expired enrollment code,
+stop the service and run `sudo -u devbox-kvm devbox-kvm accounts recover -data-dir /var/lib/devbox-kvm -user administrator`,
+then restart and enroll again. Recovery revokes all existing keys for that account.
+
 Upload a compatible `.qcow2` or `.qcow2.zst` desktop image under **Admin → Base Images**,
 then follow the [desktop workflow](gateway.md#create-and-connect-to-a-desktop).
 A new installation starts with an empty image catalog.
@@ -163,7 +158,7 @@ changing the configuration to apply the listener and firewall settings.
 | `/usr/lib/systemd/system/devbox-kvm.service` | Packaged systemd unit. |
 | `/usr/libexec/devbox-kvm/start-service` | Service launcher that prepares private cgroup delegation. |
 | `/usr/libexec/devbox-kvm/configure-firewall` | Root helper for the configured listener's firewall rules. |
-| `/var/lib/devbox-kvm` | Private desktop state, owned by `devbox-kvm`, mode 0700. |
+| `/var/lib/devbox-kvm` | Private account database, certificates and desktop state, owned by `devbox-kvm`, mode 0700. |
 | `/var/lib/devbox-kvm-firewall` | Root-only record of package-managed firewall rules, separate from desktop state. |
 
 The packaged unit explicitly sets `RestrictSUIDSGID=false`: enabling that
@@ -180,8 +175,9 @@ configuration file. Keep the packaged state path unless you also update the
 systemd filesystem permissions. See [state and shutdown](gateway.md#state-networking-and-shutdown)
 for the image, disk, firmware, and credential files stored there.
 
-For an upgrade, verify the new download, shut down desktops, stop the service,
-and back up its state before installing the replacement package:
+For upgrades of a FIDO2 installation, verify the new download, shut down
+desktops, stop the service and back up the entire state directory including
+`accounts.db` before replacing the package.
 
 ```bash
 sudo systemctl stop devbox-kvm

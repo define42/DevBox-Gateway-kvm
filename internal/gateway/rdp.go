@@ -71,11 +71,12 @@ func (s *Server) handleRDPAttempt(ctx context.Context, raw net.Conn, attempt *rd
 	}
 	ip := clientIP(raw.RemoteAddr().String())
 	attempt.stage("routing_grant")
-	connCtx, owner, vm, release, ok := s.store.pendingGrant(ctx, token, ip)
+	connCtx, sess, vm, release, ok := s.store.pendingGrant(ctx, token, ip)
 	if !ok {
 		return ErrAuthentication
 	}
 	defer release()
+	owner := sess.owner
 	attempt.owner = owner
 	attempt.event.VMID = vm
 	stopSession := context.AfterFunc(connCtx, func() { _ = raw.Close() })
@@ -102,7 +103,7 @@ func (s *Server) handleRDPAttempt(ctx context.Context, raw net.Conn, attempt *rd
 		return connCtx.Err()
 	}
 	authenticate := func(authCtx context.Context, credentials rdpCredentials) error {
-		if err := s.authenticateRDP(authCtx, ip, owner, credentials); err != nil {
+		if err := s.authenticateRDP(authCtx, ip, sess, vm, credentials); err != nil {
 			return err
 		}
 		attempt.stage("routing_grant_claim")
@@ -128,9 +129,10 @@ func (s *Server) handleRDPAttempt(ctx context.Context, raw net.Conn, attempt *rd
 	return proxyRDP(front, backend)
 }
 
-// authenticateRDP validates credentials afresh with the web login authenticator,
-// including LDAP access-group checks. A routing token never authenticates a user.
-func (s *Server) authenticateRDP(ctx context.Context, ip, owner string, credentials rdpCredentials) error {
+// A routing token selects the VM. Its own password is checked only inside the TLS connection.
+func (s *Server) authenticateRDP(
+	ctx context.Context, ip string, sess browserSession, vm string, credentials rdpCredentials,
+) error {
 	if ctx.Err() != nil || credentials.Username == "" || len(credentials.Username) > 128 ||
 		credentials.Password == "" || len(credentials.Password) > 1024 || !s.store.allowLogin(ip) {
 		return ErrAuthentication
@@ -141,10 +143,7 @@ func (s *Server) authenticateRDP(ctx context.Context, ip, owner string, credenti
 	default:
 		return ErrAuthentication
 	}
-	// The configured authenticator selects the directory realm, as it does for
-	// web login. The client's RDP Domain hint cannot select another directory.
-	identity, err := authenticateIdentity(ctx, s.config.Authenticator, credentials.Username, credentials.Password)
-	if err != nil || identity.Username != owner || ctx.Err() != nil {
+	if s.verifyRDP == nil || s.verifyRDP(ctx, sess, vm, credentials) != nil || ctx.Err() != nil {
 		return ErrAuthentication
 	}
 

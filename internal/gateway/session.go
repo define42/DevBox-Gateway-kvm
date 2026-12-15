@@ -2,34 +2,38 @@ package gateway
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net"
 	"net/netip"
-	"strings"
 	"sync"
 	"time"
 )
 
 const (
 	sessionCookie = "__Host-devbox-kvm"
-	loginCookie   = "__Host-devbox-kvm-login"
+
 	connectWindow = 2 * time.Minute
 )
 
 type browserSession struct {
-	owner, login, clientIP, csrf string
-	loginPasswordTag             [sha256.Size]byte
-	guestChecks                  loginWindow
-	IsAdmin                      bool
-	expires                      time.Time
-	connections                  map[*connectionLease]struct{}
+	owner, subject, clientIP, csrf string
+	version                        int64
+	verifiedUntil                  time.Time
+	verification                   [sha256.Size]byte
+	authChecks                     loginWindow
+	guestChecks                    loginWindow
+	IsAdmin                        bool
+	expires                        time.Time
+	connections                    map[*connectionLease]struct{}
 }
 
-type connectionLease struct{ cancel context.CancelFunc }
+type connectionLease struct {
+	cancel context.CancelFunc
+	vm     string
+}
 
 type connectGrant struct {
 	session [sha256.Size]byte
@@ -98,28 +102,8 @@ func clientIP(address string) string {
 	return ip.Unmap().String()
 }
 
-// Only the browser has the random cookie key. The session store keeps its
-// digest and this session-specific equality tag, never a guest-compatible
-// hash of the gateway password.
-func loginPasswordTag(raw, password string) [sha256.Size]byte {
-	mac := hmac.New(sha256.New, []byte(raw))
-	mac.Write([]byte(password))
-
-	return [sha256.Size]byte(mac.Sum(nil))
-}
-
-func (s *Server) newSession(owner, ip, loginPassword string) (string, error) {
-	return s.newIdentitySession(Identity{Username: owner}, ip, loginPassword)
-}
-
-func (s *Server) newIdentitySession(identity Identity, ip, loginPassword string) (string, error) {
-	return s.newLoginSession(identity, identity.Username, ip, loginPassword)
-}
-
-// newLoginSession retains the authenticated login name separately from the
-// directory's canonical VM owner, which need not be a valid LDAP bind identifier.
-func (s *Server) newLoginSession(identity Identity, login, ip, loginPassword string) (string, error) {
-	if login == "" || len(login) > 128 || strings.ContainsAny(login, "\r\n\x00") {
+func (s *Server) newLoginSession(account Account, ip string) (string, error) {
+	if !ValidDesktopUsername(account.Username) || account.ID == "" || ip == "" {
 		return "", ErrInvalid
 	}
 	raw, err := randomToken()
@@ -138,12 +122,12 @@ func (s *Server) newLoginSession(identity Identity, login, ip, loginPassword str
 		return "", fmt.Errorf("%w: too many active sessions", ErrConflict)
 	}
 	s.store.sessions[key] = &browserSession{
-		owner:            identity.Username,
-		login:            login,
-		IsAdmin:          identity.IsAdmin,
-		clientIP:         ip,
-		loginPasswordTag: loginPasswordTag(raw, loginPassword),
-		csrf:             csrf,
+		owner:   account.Username,
+		subject: account.ID, version: account.Version,
+		IsAdmin:  account.IsAdmin,
+		clientIP: ip,
+
+		csrf: csrf,
 		expires: time.Now().Add(
 			s.config.SessionTTL,
 		),
@@ -182,7 +166,7 @@ func (s *sessionStore) revokeLocked(key [sha256.Size]byte) {
 		for lease := range sess.connections {
 			lease.cancel()
 		}
-		clear(sess.loginPasswordTag[:])
+		clear(sess.verification[:])
 		delete(s.sessions, key)
 	}
 	for verifier, grant := range s.grants {
@@ -232,6 +216,24 @@ func (s *sessionStore) allowLogin(ip string) bool {
 	s.attempts[ip] = window
 
 	return window.count <= 10
+}
+
+// Keep signed-in key operations separate from web and RDP login attempts
+// shared by clients behind the same NAT.
+func (s *sessionStore) allowWebAuthnCheck(key [sha256.Size]byte) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess := s.sessions[key]
+	now := time.Now()
+	if sess == nil || !now.Before(sess.expires) {
+		return false
+	}
+	if now.Sub(sess.authChecks.start) >= time.Minute {
+		sess.authChecks = loginWindow{start: now}
+	}
+	sess.authChecks.count++
+
+	return sess.authChecks.count <= 20
 }
 
 // Bound password comparisons per session without spending the web/RDP
@@ -290,24 +292,24 @@ func (s *sessionStore) grant(key [sha256.Size]byte, vm string) (string, error) {
 // password check must not spend the token; claimGrant spends it after authentication.
 func (s *sessionStore) pendingGrant(
 	ctx context.Context, raw, ip string,
-) (context.Context, string, string, func(), bool) {
+) (context.Context, browserSession, string, func(), bool) {
 	verifier, ok := tokenKey(raw)
 	if !ok || ip == "" {
-		return nil, "", "", nil, false
+		return nil, browserSession{}, "", nil, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked(time.Now())
 	grant, ok := s.grants[verifier]
 	if !ok {
-		return nil, "", "", nil, false
+		return nil, browserSession{}, "", nil, false
 	}
 	sess := s.sessions[grant.session]
 	if sess == nil || sess.clientIP != ip {
-		return nil, "", "", nil, false
+		return nil, browserSession{}, "", nil, false
 	}
 	connCtx, cancel := context.WithDeadline(ctx, sess.expires)
-	lease := &connectionLease{cancel: cancel}
+	lease := &connectionLease{cancel: cancel, vm: grant.vm}
 	sess.connections[lease] = struct{}{}
 	release := func() {
 		cancel()
@@ -316,7 +318,10 @@ func (s *sessionStore) pendingGrant(
 		s.mu.Unlock()
 	}
 
-	return connCtx, sess.owner, grant.vm, release, true
+	snapshot := *sess
+	snapshot.connections = nil
+
+	return connCtx, snapshot, grant.vm, release, true
 }
 
 // claimGrant atomically consumes a still-valid grant after password validation.

@@ -75,30 +75,6 @@ dpkg-query -W > /rootfs/usr/share/doc/devbox-gateway-kvm/runtime-packages.txt
 chroot --userspec=10001:10001 /rootfs /usr/local/bin/devbox-kvm serve -help
 EOF
 
-# LDAP initializes its own private identity; OpenSSL stays out of the gateway.
-FROM glauth/glauth@sha256:6d448805cf54fc2ca3bca2b87f89dffe571a354a69a667b5a910111be3cf430e AS glauth
-FROM debian:trixie-slim AS ldap
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates openssl \
-    && rm -rf /var/lib/apt/lists/* \
-    && install -d -m 0700 -o 10001 -g 10001 /app/config \
-    && install -d -m 0755 -o 10001 -g 10001 /ldap-ca
-COPY --from=glauth /app/glauth /app/glauth
-RUN /app/glauth --version
-COPY --chmod=0755 docker/start-ldap.sh /usr/local/bin/devbox-kvm-start-ldap
-COPY testldap/default-config.cfg /usr/local/share/devbox-kvm-ldap/config.cfg
-COPY testldap/LICENSE /usr/local/share/devbox-kvm-ldap/LICENSE
-LABEL org.opencontainers.image.title="DevBox-Gateway-kvm LDAP" \
-      org.opencontainers.image.source="https://github.com/define42/DevBox-Gateway-kvm" \
-      org.opencontainers.image.description="Development LDAP directory with persistent TLS identity"
-USER 10001:10001
-EXPOSE 389/tcp
-HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=5 \
-    CMD openssl s_client -connect 127.0.0.1:389 -servername ldap \
-        -verify_hostname ldap -verify_return_error -CAfile /app/config/cert.pem \
-        </dev/null >/dev/null 2>&1
-ENTRYPOINT ["/usr/local/bin/devbox-kvm-start-ldap"]
-
 # Scratch keeps only the static Go application, certificates and licenses.
 FROM scratch AS runtime
 COPY --from=rootfs /rootfs/ /

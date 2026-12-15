@@ -42,7 +42,7 @@ func (s *Server) adminDiagnostics(w http.ResponseWriter, r *http.Request) {
 			"Client Info validation failures include a fixed reason code, such as empty_password or " +
 				"unsupported_security_flags. These reasons describe rejection checks, not credential values. " +
 				"A failure at client_info_validation happens before the password authenticator is called.",
-			"Authenticated means gateway password validation succeeded, not that a desktop was displayed. " +
+			"Authenticated means the RDP password was accepted. Desktop rendering is a separate step. " +
 				"session_proxy means the gateway is relaying subsequent activation/session traffic; it does not " +
 				"inspect that traffic. closed is a transport result, not proof of successful desktop activation.",
 			"A terminal session_proxy event can include proxyOperation and proxyError. proxyOperation identifies " +

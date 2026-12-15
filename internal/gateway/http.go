@@ -17,21 +17,21 @@ import (
 	"time"
 
 	"github.com/define42/DevBox-Gateway-kvm/internal/buildinfo"
-	directory "github.com/go-ldap/ldap/v3"
 )
 
-//go:embed login.html dashboard.html dashboard.js admin.html admin.js static
+//go:embed login.html security.html dashboard.html dashboard.js admin.html admin.js static
 var webAssets embed.FS
 
 type pageData struct {
-	ApplicationVersion                 string
-	User, CSRF, Message                string
-	RequiredGroup, BaseImage, MemoryGB string
-	CPUs, MemoryMiB                    int
-	VMs                                []VM
-	Admin                              bool
-	Images                             []Image
-	MaxImageUploadBytes                int64
+	ApplicationVersion  string
+	User, CSRF, Message string
+	BaseImage, MemoryGB string
+	Security            *securityView
+	CPUs, MemoryMiB     int
+	VMs                 []VM
+	Admin               bool
+	Images              []Image
+	MaxImageUploadBytes int64
 }
 
 const ordinaryHTTPTimeout = 2 * time.Minute
@@ -68,7 +68,11 @@ func (s *Server) routes() http.Handler {
 	handle("POST /admin/images/{id}/delete", s.deleteImage)
 	mux.HandleFunc("POST /admin/vms/{id}/{action}", s.adminVMAction)
 	handle("GET /login", s.loginPage)
-	handle("POST /login", s.login)
+	if s.fido != nil {
+		s.registerWebAuthn(mux)
+		handle("GET /security", s.securityPage)
+		handle("POST /security/{action}", s.securityAction)
+	}
 	handle("POST /logout", s.logout)
 	mux.HandleFunc("POST /vms", s.createVM)
 	mux.HandleFunc("POST /vms/{id}/{action}", s.vmAction)
@@ -139,6 +143,12 @@ func (s *Server) routes() http.Handler {
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if r.URL.Path == "/auth/begin" || r.URL.Path == "/auth/finish" {
+				r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+				mux.ServeHTTP(w, r)
+
+				return
+			}
 			if imageUploadRequest(r) {
 				mux.ServeHTTP(w, r)
 
@@ -207,11 +217,6 @@ func sameAuthority(a, b string) bool {
 
 func (s *Server) render(w http.ResponseWriter, status int, file string, data pageData) {
 	data.ApplicationVersion = buildinfo.Current().Version
-	data.RequiredGroup = s.config.RequiredGroup
-	if dn, err := directory.ParseDN(data.RequiredGroup); err == nil &&
-		len(dn.RDNs) > 0 && len(dn.RDNs[0].Attributes) > 0 {
-		data.RequiredGroup = dn.RDNs[0].Attributes[0].Value
-	}
 	data.BaseImage = s.config.DesktopImage
 	data.CPUs, data.MemoryMiB = s.config.DesktopCPUs, s.config.DesktopMemoryMiB
 	if data.MemoryMiB > 0 {
@@ -234,129 +239,26 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	s.showLogin(w, http.StatusOK, "")
+	s.render(w, http.StatusOK, "login.html", pageData{})
 }
 
-func (s *Server) showLogin(w http.ResponseWriter, status int, message string) {
-	token, err := randomToken()
-	if err != nil {
-		http.Error(w, "Sign in is temporarily unavailable.", http.StatusServiceUnavailable)
-
-		return
-	}
-	http.SetCookie(
-		w,
-		&http.Cookie{
-			Name:     loginCookie,
-			Value:    token,
-			Path:     "/",
-			Secure:   true,
-			HttpOnly: true,
-			SameSite: http.SameSiteStrictMode,
-			MaxAge:   600,
-		},
-	)
-	s.render(w, status, "login.html", pageData{CSRF: token, Message: message})
-}
-
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	password := takeFormSecret(r, "password")
-	cookie, err := r.Cookie(loginCookie)
-	if err != nil || !equalToken(cookie.Value, r.PostForm.Get("csrf")) {
-		s.showLogin(w, http.StatusForbidden, "Reload this page and sign in again.")
-
-		return
-	}
-	ip := clientIP(r.RemoteAddr)
-	if !s.store.allowLogin(ip) {
-		s.showLogin(w, http.StatusTooManyRequests, "Too many attempts. Please wait a minute and try again.")
-
-		return
-	}
-	select {
-	case s.authSlots <- struct{}{}:
-		defer func() { <-s.authSlots }()
-	default:
-		s.showLogin(w, http.StatusServiceUnavailable, "Sign in is busy. Please try again shortly.")
-
-		return
-	}
-	username := r.PostForm.Get("username")
-	if username == "" || len(username) > 128 || password == "" || len(password) > 1024 {
-		s.showLogin(w, http.StatusUnauthorized, "Check your username and password.")
-
-		return
-	}
-	identity, err := authenticateIdentity(r.Context(), s.config.Authenticator, username, password)
-	owner := identity.Username
-	if errors.Is(err, ErrInvalid) {
-		s.showLogin(
-			w,
-			http.StatusForbidden,
-			"Your directory username is not a supported Linux account name. Contact your administrator.",
-		)
-
-		return
-	}
-	if err != nil {
-		s.showLogin(w, http.StatusUnauthorized, "Check your username and password.")
-
-		return
-	}
-	if !validOwner(owner) {
-		s.showLogin(
-			w,
-			http.StatusForbidden,
-			"Your directory username is not a supported Linux account name. Contact your administrator.",
-		)
-
-		return
-	}
-	if r.Context().Err() != nil {
-		s.showLogin(w, http.StatusServiceUnavailable, "Sign in is temporarily unavailable.")
-
-		return
-	}
-	if !s.promoteHTTPConnection(r) {
-		connectionBusy(w, r)
-
-		return
+func (s *Server) completeLogin(w http.ResponseWriter, r *http.Request, account Account) error {
+	if !account.Active() || r.Context().Err() != nil || !s.promoteHTTPConnection(r) {
+		return ErrAuthentication
 	}
 	if key, _, ok := s.requestSession(r); ok {
 		s.store.revoke(key)
 	}
-	token, err := s.newLoginSession(identity, username, ip, password)
+	raw, err := s.newLoginSession(account, clientIP(r.RemoteAddr))
 	if err != nil {
-		s.showLogin(w, http.StatusServiceUnavailable, "Sign in is temporarily unavailable.")
-
-		return
+		return err
 	}
-	http.SetCookie(
-		w,
-		&http.Cookie{
-			Name:     sessionCookie,
-			Value:    token,
-			Path:     "/",
-			Secure:   true,
-			HttpOnly: true,
-			SameSite: http.SameSiteStrictMode,
-			MaxAge: int(
-				s.config.SessionTTL.Seconds(),
-			),
-		},
-	)
-	http.SetCookie(
-		w,
-		&http.Cookie{
-			Name:     loginCookie,
-			Path:     "/",
-			Secure:   true,
-			HttpOnly: true,
-			SameSite: http.SameSiteStrictMode,
-			MaxAge:   -1,
-		},
-	)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: raw, Path: "/", Secure: true, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: int(s.config.SessionTTL.Seconds()),
+	})
+
+	return nil
 }
 
 func equalToken(a, b string) bool {
@@ -372,7 +274,16 @@ func (s *Server) requestSession(r *http.Request) ([sha256.Size]byte, browserSess
 		return [sha256.Size]byte{}, browserSession{}, false
 	}
 
-	return s.store.session(cookie.Value, clientIP(r.RemoteAddr))
+	key, sess, ok := s.store.session(cookie.Value, clientIP(r.RemoteAddr))
+	if ok && s.config.Accounts != nil && !s.config.Accounts.current(r.Context(), sess) {
+		if r.Context().Err() == nil {
+			s.store.revoke(key)
+		}
+
+		return key, browserSession{}, false
+	}
+
+	return key, sess, ok
 }
 
 func (s *Server) requireSession(w http.ResponseWriter, r *http.Request) ([sha256.Size]byte, browserSession, bool) {
@@ -459,7 +370,7 @@ func (s *Server) createVM(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	hash, ok := s.creationPasswordHash(w, r, key, sess, password, confirm)
+	hash, access, ok := s.creationPasswordHash(w, r, key, sess, password, confirm)
 	if !ok {
 		return
 	}
@@ -471,14 +382,26 @@ func (s *Server) createVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer cancel()
-	if backend, supported := s.config.Backend.(CreationProgressBackend); supported &&
-		r.Header.Get("Accept") == creationProgressMediaType {
+	backend, supported := s.config.Backend.(CreationProgressBackend)
+	if s.config.Accounts != nil {
+		manager, ok := s.config.Backend.(*Manager)
+		if !ok || manager.config.Accounts != s.config.Accounts {
+			http.Error(w, "Desktop provisioning unavailable.", http.StatusServiceUnavailable)
+
+			return
+		}
+		backend = accountCreator{manager, access}
+		supported = true
+	}
+	if supported && r.Header.Get("Accept") == creationProgressMediaType {
 		s.streamCreation(ctx, w, sess.owner, name, hash, imageID, backend)
 
 		return
 	}
 
-	if images, supported := s.config.Backend.(ImageBackend); supported {
+	if s.config.Accounts != nil {
+		_, err = backend.CreateWithProgress(ctx, sess.owner, name, hash, imageID, nil)
+	} else if images, supported := s.config.Backend.(ImageBackend); supported {
 		_, err = images.CreateWithImage(ctx, sess.owner, name, hash, imageID)
 	} else if imageID != "" {
 		err = ErrInvalid
@@ -599,11 +522,11 @@ func (s *Server) downloadRDP(
 	w.Header().Set("Content-Disposition", `attachment; filename="desktop.rdp"`)
 	_, _ = fmt.Fprintf(
 		w, "full address:s:%s\r\nusername:s:%s\r\nloadbalanceinfo:s:%s\r\n"+
-			"screen mode id:i:2\r\nuse multimon:i:0\r\nsession bpp:i:32\r\nauthentication level:i:2\r\n"+
+			"screen mode id:i:2\r\nuse multimon:i:0\r\nsession bpp:i:32\r\nauthentication level:i:1\r\n"+
 			"enablecredsspsupport:i:1\r\nnegotiate security layer:i:1\r\nprompt for credentials:i:1\r\n"+
 			"prompt for credentials on client:i:1\r\n"+
-			"autoreconnection enabled:i:0\r\nredirectclipboard:i:1\r\n"+
+			"autoreconnection enabled:i:0\r\nredirectclipboard:i:0\r\n"+
 			"audiomode:i:0\r\naudiocapturemode:i:0\r\n",
-		s.config.PublicAddress, sess.login, token,
+		s.config.PublicAddress, sess.owner, token,
 	)
 }

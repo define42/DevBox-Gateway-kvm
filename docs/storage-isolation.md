@@ -23,7 +23,7 @@ No migration, deletion, filesystem creation, mount configuration, quota setup,
 or other host provisioning is performed. The administrator must prepare the
 fresh host path with sufficient capacity and private ownership and permissions
 for the host identity mapped to container UID/GID 10001. See
-[Docker setup](docker.md#start-the-gateway-and-ldap-with-compose) for preparation
+[Docker setup](docker.md#start-the-gateway-with-compose) for preparation
 and user-namespace considerations. No filesystem type is required by the product.
 
 ## Product limit

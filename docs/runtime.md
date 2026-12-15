@@ -3,7 +3,7 @@
 Use `devbox-kvm boot` to run a single VM directly for development. RDP access is
 available only through the gateway UI: sign in, start your desktop, and open its
 downloaded RDP file. Standalone `boot -rdp <address>` listeners are not supported.
-For the LDAP dashboard, image catalog, managed desktops, and RDP downloads, see the
+For the WebAuthn dashboard, image catalog, managed desktops and RDP downloads, see the
 [gateway guide](gateway.md). The [project README](../README.md) covers installation
 and the product overview.
 
@@ -376,16 +376,16 @@ and open the downloaded file within two minutes:
 xfreerdp /path/to/desktop.rdp
 ```
 
-The executable may be called `xfreerdp3`. Enter your current gateway password
-at the RDP prompt. At the Linux login screen, use your guest account and the
-separate password you set in **Create DevBox**. Download a fresh
-file when reconnecting. The gateway checks the routing grant, account credentials,
-and VM ownership before granting console access; see the
-[gateway authentication flow](gateway.md). The file enables client-side CredSSP
-support so the client can use its normal credential prompt, while retaining
-`authentication level:i:2` for gateway certificate authentication. The client
-may advertise CredSSP, but the gateway does not implement server-side NLA and
-selects TLS; credentials then arrive in the TLS-protected Client Info packet.
+The executable may be called `xfreerdp3`. Keep the supplied username and
+enter the VM's RDP password. Linux initially uses the same DevBox password
+from **Create DevBox**. Resetting RDP under **Security** leaves Linux login
+unchanged. Download a fresh file when reconnecting. The gateway verifies the
+routing grant, active owner and per-VM password before granting console access.
+See the [gateway authentication flow](gateway.md#rdp-identity-and-routing).
+The profile enables client-side CredSSP for the credential prompt and uses
+`authentication level:i:1` to reject certificate validation failures. The
+gateway selects TLS and receives credentials in the protected Client Info
+packet. It does not implement server-side NLA.
 
 Each managed VM exposes only a private Unix socket, not a TCP listener. The
 backend verifies the connecting gateway process using kernel peer credentials.

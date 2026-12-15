@@ -38,12 +38,11 @@ programmatically instead of exercising the downloaded profile's password dialog.
    its VM worker. This option is gateway-wide, so two VMs on a single gateway do
    not provide the two configurations. See the
    [bitmap-only diagnostic instructions](runtime.md) for restart requirements.
-3. Configure a dedicated, non-administrator LDAP test account with the same
-   username and password on both targets. Create one desktop owned by that
-   account on each gateway. Choose a separate guest password for each desktop
-   and use it to sign in to Linux during manual setup. Keep guest passwords
-   out of CI. Do not reuse the public development credentials or a production
-   account.
+3. Create a dedicated, non-administrator account with the same username on
+   each test gateway. Use a regular passkey for initial setup. Create one VM per
+   account, log in to Linux and prepare the test desktop. Reset each VM's **RDP
+   password** in the gateway to a unique test secret. This leaves the Linux
+   password unchanged. Keep both Linux passwords out of CI.
 4. Configure HTTPS URLs and the RDP public address with certificates trusted by
    Windows. Both hostname validation and the certificate chain must succeed;
    the test does not bypass certificate checks or accept certificate warnings.
@@ -98,6 +97,37 @@ either pattern as its starting state and requires an observed change after
 sending F8, so a prior run does not require a manual reset. A blank window or a
 successful login with no graphics cannot pass this check.
 
+## Register dedicated test passkeys
+
+This workflow uses Chrome's virtual FIDO2 authenticator to exercise the real
+WebAuthn endpoints. A test passkey is a **software private key**. Use only
+isolated gateways configured to accept general passkeys. A hardware-only
+gateway should reject the fixture. Keep production hardware policy intact.
+
+Once each disposable VM is running and the browser fixture is ready, disconnect
+RDP. As an administrator, recover the ordinary test account and deliver the
+single-use enrollment code privately to the test operator. Recovery revokes
+that account's prior keys. On a trusted machine with Chrome and Node.js 20+
+installed, run the following in Bash from the checkout. Choose a new output
+file outside the checkout for each target.
+
+```bash
+npm ci --prefix scripts/rdp-windows --ignore-scripts --no-audit --no-fund
+export RDP_TEST_URL=https://test-h264.example.com:8443
+export RDP_TEST_USERNAME=windowstest
+read -rsp 'One-time enrollment code ' RDP_TEST_INVITE
+export RDP_TEST_INVITE
+node scripts/rdp-windows/FidoFixture.cjs enroll "$HOME/h264.passkey.json"
+unset RDP_TEST_INVITE
+```
+
+Save the complete JSON file as the corresponding protected environment secret
+below. Remove the local file after transfer. Repeat for the bitmap gateway.
+For later manual maintenance, recover the dedicated account again, complete
+maintenance, then re-enroll the fixture and replace the saved secret.
+The workflow serializes runs so each newly created virtual authenticator can
+advance its signature counter using the current time. Use synchronized clocks.
+
 ## Configure GitHub
 
 Create a GitHub Actions environment named **`rdp-compatibility`**. Restrict
@@ -121,10 +151,15 @@ Set these **environment secrets**:
 | Secret | Value |
 | --- | --- |
 | `RDP_TEST_USERNAME` | Dedicated non-administrator test account username |
-| `RDP_TEST_PASSWORD` | The test account's LDAP password for both gateways |
+| `RDP_TEST_H264_PASSKEY` | Private test fixture JSON for the H.264 account |
+| `RDP_TEST_BITMAP_PASSKEY` | Private test fixture JSON for the bitmap account |
+| `RDP_TEST_H264_PASSWORD` | H.264 VM's dedicated RDP password |
+| `RDP_TEST_BITMAP_PASSWORD` | Bitmap VM's dedicated RDP password |
 
-The test logs in and obtains a fresh short-lived, single-use routing grant for
-each attempt. Never store a downloaded `.rdp` file as an Actions secret or
+The Windows runner uses a fresh WebAuthn challenge and obtains a new single-use
+routing grant for each attempt. The PowerShell harness keeps the login cookie
+in memory. A private pipe carries the public request and signed assertion to
+and from the browser fixture. Never store a downloaded `.rdp` file as an Actions secret or
 artifact. The test account must have permission to access the specified desktop;
 being an administrator is not a substitute for ownership.
 

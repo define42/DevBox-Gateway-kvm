@@ -80,7 +80,7 @@ func (s *Server) adminPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminVMAction(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.requireAdmin(w, r)
-	if !ok {
+	if !ok || !s.adminVerified(w, r) {
 		return
 	}
 	backend, ok := s.config.Backend.(AdminBackend)
@@ -119,7 +119,7 @@ func (s *Server) adminVMAction(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.requireAdmin(w, r)
-	if !ok {
+	if !ok || !s.adminVerified(w, r) {
 		return
 	}
 	backend, ok := s.config.Backend.(ImageBackend)
@@ -136,6 +136,16 @@ func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
 	// #nosec G706 -- %q quotes and escapes the image ID; it cannot add log records.
 	log.Printf("gateway admin action: user=%q action=delete-image image=%q", sess.owner, r.PathValue("id"))
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+func (s *Server) adminVerified(w http.ResponseWriter, r *http.Request) bool {
+	if s.config.Accounts != nil && !s.consumeVerification(r) {
+		http.Error(w, "Verify your passkey again before making changes.", http.StatusForbidden)
+
+		return false
+	}
+
+	return true
 }
 
 func (s *Server) uploadImage(w http.ResponseWriter, r *http.Request) {
@@ -160,6 +170,9 @@ func (s *Server) uploadImage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		http.Error(w, "Image management is unavailable for this backend.", http.StatusServiceUnavailable)
 
+		return
+	}
+	if !s.adminVerified(w, r) {
 		return
 	}
 	if !s.uploading.CompareAndSwap(false, true) {

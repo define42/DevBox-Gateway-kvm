@@ -3,7 +3,7 @@
 [![Go Version](https://img.shields.io/github/go-mod/go-version/define42/DevBox-Gateway-kvm)](go.mod) [![License](https://img.shields.io/github/license/define42/DevBox-Gateway-kvm)](LICENSE) [![CI](https://github.com/define42/DevBox-Gateway-kvm/actions/workflows/ci.yml/badge.svg)](https://github.com/define42/DevBox-Gateway-kvm/actions/workflows/ci.yml) [![Coverage](https://coveralls.io/repos/github/define42/DevBox-Gateway-kvm/badge.svg?branch=main)](https://coveralls.io/github/define42/DevBox-Gateway-kvm?branch=main)
 
 **devbox-kvm is a self-hosted Linux desktop gateway with a virtual
-machine runtime written in Go.** Users sign in through LDAP, create persistent
+machine runtime written in Go.** Users sign in with a passkey, create persistent
 desktops from shared disk images, and connect through downloaded RDP files.
 Administrators manage the image catalog and desktops across accounts.
 
@@ -23,7 +23,7 @@ DevBox-Gateway's centralized `config.go` design.
 
 ```mermaid
 flowchart LR
-    Login["Sign in with LDAP"] --> Create["Create DevBox<br/>Choose an image and set a guest password"]
+    Login["Sign in with a passkey"] --> Create["Create DevBox<br/>Choose an image and set a VM password"]
     Create --> Start["Start the VM"]
     Start --> Download["Download .rdp file"]
     Download --> Desktop["Open in an RDP client<br/>Log in to Linux"]
@@ -45,7 +45,9 @@ Running managed desktops needs:
   private delegation automatically using **systemd 254 or newer**. Source and
   container setups must supply `VM_CGROUP_ROOT`; see
   [VM isolation requirements](docs/gateway.md#serve-options).
-- An LDAP directory for user authentication and administrator access.
+- A browser with WebAuthn support and a FIDO2 authenticator with a PIN or
+  biometric verification. The first administrator needs two credentials.
+  Keep a separate backup key.
 - Enough RAM for the configured desktops and disk space for templates and each
   VM's independent disk. A new desktop defaults to **2 vCPUs and 4 GiB RAM**.
 
@@ -71,31 +73,32 @@ Download the Linux amd64 `.deb` or `.rpm` and `checksums.txt` from
 GNOME desktop images have [separate releases](images/README.md#download-a-desktop-image).
 
 Follow the [package installation guide](docs/packages.md) to verify and install
-one package, configure `/etc/devbox-kvm/devbox-kvm.env` for your LDAP directory,
-and start the service:
+one package. Set a permanent DNS hostname and port in `PUBLIC_ADDRESS` before
+first startup, or keep `localhost:8443` for local use. Initialize a fresh state
+directory once as the service user.
 
 ```bash
 sudoedit /etc/devbox-kvm/devbox-kvm.env
+sudo -u devbox-kvm devbox-kvm accounts init -data-dir /var/lib/devbox-kvm -user administrator
 sudo systemctl enable --now devbox-kvm
 ```
 
 Installation leaves the service stopped until it is configured. The default
 listener is **https://localhost:8443**. The package supplies the service account,
 private state directory, KVM group access, and cgroup delegation. No Go toolchain,
-Docker, host OVMF package, or bundled LDAP directory is needed.
+Docker, host OVMF package or external directory is needed.
 
-Sign in with an account in your configured `ADMIN_GROUP`, upload a compatible
-QCOW2 image through **Admin → Base Images**, and follow the
+Use the private enrollment code printed by `accounts init` to
+[register both administrator keys](docs/gateway.md#accounts-and-security-keys).
+Upload a compatible QCOW2 image through **Admin → Base Images**, and follow the
 [desktop workflow](docs/gateway.md#create-and-connect-to-a-desktop).
 For remote access, configure the listener, public address, and trusted TLS as
 covered in the package guide.
 
 ### Local development from source
 
-Source builds require **Go 1.27.5 or newer**, Git, and Make. The bundled development
-LDAP setup also needs **Docker with the Compose plugin and OpenSSL**. On
-Debian/Ubuntu, install the local TLS tools with
-`sudo apt install openssl ca-certificates`.
+Source builds require **Go 1.27.5 or newer**, Git and Make. The gateway embeds
+SQLite for account storage.
 
 ### Prepare the sample desktop
 
@@ -162,48 +165,45 @@ Prepare the [required memory and pids delegation](docs/gateway.md#serve-options)
 then supply its path when launching the gateway as a non-root user:
 
 ```bash
+make gateway-init GATEWAY_ADMIN=administrator  # Once for a new state directory
 VM_CGROUP_ROOT=/path/to/delegated-subtree make gateway
 ```
 
-This starts the bundled LDAP directory, builds devbox-kvm, and serves the gateway
-on **https://localhost:8443**. Startup checks require kernel confinement, KVM
-access, and valid cgroup delegation; an unset `VM_CGROUP_ROOT` prevents startup.
-See [startup checks](docs/packages.md#startup-checks) for failures and host
-requirements. A new state directory has an empty image catalog. For this local
-setup, accept the generated self-signed certificate in your browser and RDP client.
+Keep the one-time enrollment code from `make gateway-init` private. It expires
+after ten minutes. `make gateway` builds and serves the gateway at
+**https://localhost:8443** by default. Startup checks require kernel confinement,
+KVM access and valid cgroup delegation. See [startup checks](docs/packages.md#startup-checks).
+Choose the final hostname before the first start. The gateway binds its
+account database to that hostname.
 
-Sign in with one of the public development accounts:
-
-| Account | Password | Role |
-| --- | --- | --- |
-| `johndoe` | `dogood` | Desktop user |
-| `testuser` | `dogood` | Desktop user |
-| `administrator` | `dogood` | Image and VM administrator |
-
-These accounts are for local development. See [LDAP setup](testldap/README.md)
-for directory configuration and group membership.
+Trust the [gateway certificate](docs/gateway.md#gateway-certificates-and-acme)
+on the client. Open **Register a security key**, enter the enrollment code
+and follow the prompts to register a primary and backup credential. Select
+**Sign in with a passkey**. Invite users from **Security**.
+See [accounts and security keys](docs/gateway.md#accounts-and-security-keys)
+for setup, recovery and hardware restrictions.
 
 1. Sign in as `administrator`, open **Admin → Base Images**, and upload a
    compatible `.qcow2` or `.qcow2.zst` desktop image. The gateway validates
    and prepares it for use.
 2. Sign in as a desktop user, select **Create DevBox**, enter a name, and choose
-   an uploaded image. Enter and confirm a **DevBox password** for Linux. Use at
-   least 12 characters and choose a password different from your gateway password.
+   an uploaded image. Enter and confirm a unique **DevBox password** of at
+   least 12 characters. It initially works for both RDP and Linux on this VM.
    The progress bar reports disk preparation and configuration.
 3. Select **Start**. A **running** state means the RDP console is available;
    Linux and cloud-init may still be starting.
 4. Select **RDP**, then open the downloaded file in your client within two minutes.
-   The file includes your LDAP login name. Enter your current gateway password
-   when the RDP client prompts for credentials. The profile leaves client-side
+   Keep the supplied username and enter the VM's RDP password at the
+   credential prompt. The profile leaves client-side
    CredSSP support enabled so Microsoft Remote Desktop can collect credentials,
    but the gateway selects TLS and does not implement server-side NLA.
 5. At the Linux graphical login, use the **Username** and **DevBox password**
    from **Create DevBox**. Use that password for `sudo` too.
 
 Download a fresh RDP file when reconnecting. The file contains no passwords.
-Existing VMs keep their current Linux passwords after a gateway upgrade or
-LDAP password change. See [guest password guidance](docs/gateway.md#create-and-connect-to-a-desktop)
-for older desktops that share a password with LDAP.
+Reset the RDP password under **Security** and change the Linux password with
+`passwd` in the guest. The two passwords change independently. Neither affects
+your passkey.
 
 For FreeRDP, open the downloaded file directly:
 
@@ -225,8 +225,7 @@ longer supported.
 Shut down desktops before stopping the gateway when guest application state
 matters. Gateway shutdown requests guest ACPI shutdown, then forcibly stops
 workers that exceed `VM_STOP_TIMEOUT` (30 seconds by default). Saved desktops
-remain on disk and can be started again. The development LDAP service stays
-running until you run `make ldap-stop`.
+remain on disk and can be started again.
 
 ### RDP diagnostics
 
@@ -287,8 +286,7 @@ path against predeployed, isolated Linux/KVM test gateways.
 Docker and Compose remain available for local development builds; releases
 provide [DEB and RPM packages](docs/packages.md).
 
-On an x86-64 Linux host with Make, Docker Compose, and `/dev/kvm`, start both the
-gateway and development LDAP directory:
+Use an x86-64 Linux host with Make, Docker Compose and `/dev/kvm`.
 
 Compose requires a pre-existing, private host directory for all gateway state.
 For a fresh deployment on rootful Docker without UID remapping, create the
@@ -315,31 +313,30 @@ For the supported rootful Docker/systemd setup described in that guide, run:
 
 ```bash
 sudo ./docker/setup-cgroup.sh
+./docker/configure.sh
+docker compose run --rm --build gateway accounts init -user administrator
 make docker
 ```
 
-`make docker` configures KVM access, then builds and starts the gateway and LDAP
+Run the `accounts init` command only once. `make docker` builds and starts the gateway
 with software rendering and encoding. It selects the base and cgroup Compose
 files. Run it again after updating the checkout to rebuild while preserving
 state in the selected host directory. Host Go is not required.
 Every image contains the static Go application and bundled Go H.264 encoder;
 `make docker-purego` is an alias for `make docker`.
 
-Open **https://localhost:8443**, accept the local self-signed certificate, and
-sign in as `administrator` / `dogood`. Open **Admin → Base Images** and upload
-a QCOW2 desktop image; users can then select it in **Create DevBox**. The catalog
-starts empty. The host storage root contains templates under `images/`, VM disks
-at `vms/<id>/disk.img`, persistent desktop state, and the gateway's TLS and ACME
-state. LDAP generates its separate TLS identity in named volumes.
-`docker compose down` preserves both the host bind and those LDAP volumes;
-`docker compose down -v` removes the LDAP named volumes, not the host bind's
-contents. The administrator remains responsible for aggregate filesystem
-capacity, quotas, and free-space reserves; the per-disk virtual-size limit is
-not an aggregate storage quota.
+Trust the local TLS certificate on the client and open **https://localhost:8443**.
+[Enroll the administrator](docs/gateway.md#accounts-and-security-keys) with the
+printed code and your two credentials. Open **Admin → Base Images** and upload
+a QCOW2 desktop image. Users can then select it in **Create DevBox**. The host
+storage root contains `accounts.db`, templates under `images/`, VM disks at
+`vms/<id>/disk.img` and the gateway's TLS and ACME state. `docker compose down`
+preserves the host bind. Monitor aggregate filesystem capacity, quotas and
+free-space reserves separately from the per-disk virtual-size limit.
 
 The `scratch`-based gateway image includes the static Go application with
 embedded OVMF firmware and CA certificates. The [Docker guide](docs/docker.md)
-covers image uploads, storage, automatic TLS/ACME, and external LDAP.
+covers image uploads, storage, automatic TLS/ACME and account setup.
 
 ## Features and behavior
 
@@ -347,11 +344,11 @@ covers image uploads, storage, automatic TLS/ACME, and external LDAP.
 
 | Capability | Current behavior |
 | --- | --- |
-| Web access | HTTPS login, LDAP authentication, user dashboard, and administrator page; UI assets are bundled locally. |
+| Web access | HTTPS, FIDO2/WebAuthn sign-in, invitation-only accounts and local UI assets. |
 | Provisioning | Independent disk, UEFI variable store, and NoCloud seed for every desktop. |
 | User controls | Create, start, request shutdown, remove a stopped VM, and download an RDP connection file. |
 | Creation progress | Live disk-copy progress followed by configuration and finalization; creation leaves the VM stopped. |
-| Administrator controls | View all owners' VMs, start/stop/delete them, and upload or remove shared QCOW2 images. |
+| Administrator controls | Invite and disable users, view all owners’ VMs, start/stop/delete them, and upload or remove shared QCOW2 images. |
 | Image catalog | The gateway decompresses `.qcow2.zst` during upload and normalizes QCOW2 disks with DEFLATE or Zstd clusters in Go. |
 | Desktop access | Owner-only, short-lived RDP grants; administrators do not gain access to other users' consoles. |
 | Graphics | Native RDP console with bitmap or H.264 AVC420 output using the bundled pure Go encoder. |
@@ -373,10 +370,10 @@ environment configuration, shutdown behavior, and backups.
 
 ### How a connection works
 
-The public listener accepts both HTTPS and RDP on the same TCP port. After an
-LDAP login, the gateway checks VM ownership and issues a single-use routing token
-in the downloaded RDP file. On every RDP connection it validates the submitted
-username and password against LDAP, including access-group membership, inside TLS.
+The public listener accepts both HTTPS and RDP on the same TCP port. After
+passkey sign-in, the gateway checks VM ownership and issues a single-use routing
+token in the downloaded RDP file. On every RDP connection it verifies the
+username and VM-specific password inside TLS using a salted Argon2id hash.
 The authenticated account must own the selected VM. The routing token is sent
 before TLS and is visible on the wire; it cannot authorize access without a valid
 password. The gateway removes the password before forwarding to the VM console.
@@ -413,10 +410,10 @@ Linux/PVH kernel boot with an optional initrd. See
 ### Deployment boundaries
 
 The default listener binds to loopback. Remote access requires an explicit public
-address, ACME or a trusted TLS certificate/key pair, and your LDAP directory settings.
+DNS name and ACME or a trusted TLS certificate/key pair.
 Keep the state directory private (`/var/lib/devbox-kvm` for the packaged service,
 `.devbox-kvm-gateway/` for source builds) and back it up with the service stopped. The state
-contains guest password hashes and private TLS keys.
+contains the account database, RDP and guest password hashes and private TLS keys.
 
 This is currently a **single-host application**. VM processes run under the
 same host account, with a separate Landlock filesystem/IPC domain and seccomp
@@ -441,23 +438,23 @@ and Sauron integrations have not been migrated.
 | `devbox-kvm boot` | Run one guest directly for development with a serial console. |
 | `devbox-kvm seed` | Create a NoCloud seed ISO for a cloud-init-enabled guest. |
 | `devbox-kvm probe` | Inspect host KVM capabilities and CPUID information. |
-| `devbox-kvm auth-user` | Create a local authentication file for explicit loopback development setups. |
+| `devbox-kvm accounts` | Initialize the first administrator or recover an account while the service is stopped. |
 
 Run `./devbox-kvm serve -help`, `./devbox-kvm boot -help`, or `./devbox-kvm seed -help` for the
 current flags. `serve` reads configuration from environment variables; explicit
-flags override them. LDAP is the authentication path used by `make gateway`.
+flags override them. Use `./devbox-kvm accounts -help` for local account operations.
 
 - [Native packages](docs/packages.md): DEB/RPM installation, systemd service,
   upgrades, and release behavior.
 - [Environment configuration](docs/configuration.md): all gateway variables,
   defaults, flag overrides, and Compose migration.
-- [Gateway operations](docs/gateway.md): configuration, external LDAP/TLS, image
+- [Gateway operations](docs/gateway.md): configuration, FIDO2 and TLS, image
   management, connection tokens, state, and cloud-init.
 - [VM and remote-display reference](docs/runtime.md): developer boot modes,
   firmware, gateway RDP clients, encoding, and troubleshooting.
 - [Development guide](docs/development.md): package layout, builds, tests, tracing,
   and low-level virtualization references.
-- [Bundled LDAP directory](testldap/README.md): development accounts and directory setup.
+- [Accounts and security keys](docs/gateway.md#accounts-and-security-keys) covers enrollment, recovery and hardware policy.
 - [H.264 library](pkg/h264/README.md): the separately importable codec API.
 - [Documentation index for tools](llms.txt): entry points for repository and
   operational documentation.
@@ -513,4 +510,4 @@ DevBox-Gateway-kvm is licensed under the [MIT License](LICENSE). The bundled
 OpenH264 port is covered by the [BSD 2-Clause license](LICENSE-OpenH264). The repository also
 retains the [go.264 license notice](LICENSE-go.264). The QCOW2 import reader
 retains its [upstream license notice](internal/qcow2import/LICENSE), and the
-copied gateway UI and LDAP assets retain their upstream license notices.
+copied gateway UI assets retain their upstream license notices.

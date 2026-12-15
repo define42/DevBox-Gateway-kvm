@@ -1,25 +1,12 @@
 name: devbox-gateway-kvm
 
 services:
-  ldap:
-    build:
-      context: .
-      target: ldap
-    image: devbox-gateway-kvm:ldap
-    restart: unless-stopped
-    volumes:
-      - ldap-tls:/app/config
-      - ldap-ca:/ldap-ca
-
   gateway:
     build:
       context: .
       target: runtime
     image: devbox-gateway-kvm:local
     platform: linux/amd64
-    depends_on:
-      ldap:
-        condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 45s
     cap_drop:
@@ -38,7 +25,6 @@ services:
         target: /var/lib/devbox-kvm
         bind:
           create_host_path: false
-      - ldap-ca:/etc/devbox-kvm/ldap:ro
     environment:
       DATA_ROOT_DIR: "${DATA_ROOT_DIR-/var/lib/devbox-kvm}"
       BASE_IMAGE: "${BASE_IMAGE-}"
@@ -69,17 +55,8 @@ services:
       ACME_ENABLE: "${ACME_ENABLE-false}"
       ACME_EMAIL: "${ACME_EMAIL-}"
       ACME_CA: "${ACME_CA-production}"
-      AUTH_FILE: "${AUTH_FILE-}"
-      LDAP_URL: "${LDAP_URL-ldaps://ldap:389}"
-      LDAP_BASE_DN: "${LDAP_BASE_DN-dc=glauth,dc=com}"
-      LDAP_USER_DOMAIN: "${LDAP_USER_DOMAIN-example.com}"
-      LDAP_USER_FILTER: "${LDAP_USER_FILTER-(mail=%s)}"
-      LDAP_USERNAME_ATTRIBUTE: "${LDAP_USERNAME_ATTRIBUTE-mail}"
-      LDAP_REQUIRED_GROUP: "${LDAP_REQUIRED_GROUP-ou=team10_r,ou=groups,dc=glauth,dc=com}"
-      ADMIN_GROUP: "${ADMIN_GROUP-devbox-admins}"
-      LDAP_CA_FILE: "${LDAP_CA_FILE-/etc/devbox-kvm/ldap/cert.pem}"
-      LDAP_INSECURE_LOOPBACK: "${LDAP_INSECURE_LOOPBACK-false}"
-      LDAP_AUTH_TIMEOUT: "${LDAP_AUTH_TIMEOUT-10s}"
+      FIDO_ATTESTATION_CA: "${FIDO_ATTESTATION_CA-}"
+      FIDO_ALLOWED_AAGUIDS: "${FIDO_ALLOWED_AAGUIDS-}"
       SESSION_TTL: "${SESSION_TTL-8h}"
       MAX_SESSIONS: "${MAX_SESSIONS-1024}"
       MAX_CONCURRENT_CONNECTIONS: "${MAX_CONCURRENT_CONNECTIONS-128}"
@@ -90,7 +67,3 @@ services:
       CONNECTION_RATE_LIMIT_PER_IP: "${CONNECTION_RATE_LIMIT_PER_IP-8}"
       HANDSHAKE_TIMEOUT: "${HANDSHAKE_TIMEOUT-10s}"
     command: ["serve"]
-
-volumes:
-  ldap-tls:
-  ldap-ca:

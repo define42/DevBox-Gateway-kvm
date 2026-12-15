@@ -47,8 +47,8 @@ func run(ctx context.Context, args []string) error {
 			return runServe(ctx, args[2:], os.Stderr)
 		case "seed":
 			return runSeed(args[2:], os.Stdin, os.Stdout)
-		case "auth-user":
-			return runAuthUser(args[2:], os.Stdin, os.Stdout)
+		case "accounts":
+			return runAccounts(ctx, args[2:], os.Stdout)
 		}
 	}
 	bootArgs, probeArgs, err := flag.ParseArgs(args)

@@ -22,6 +22,8 @@ import (
 // Server serves HTTPS and TLS-protected RDP on one TCP listener.
 type Server struct {
 	config         Config
+	fido           *webAuthnService
+	verifyRDP      func(context.Context, browserSession, string, rdpCredentials) error
 	tls            *tls.Config
 	store          sessionStore
 	rdpDiagnostics rdpDiagnosticLog
@@ -38,7 +40,7 @@ type Server struct {
 
 // New validates configuration and loads the HTTPS/RDP certificate.
 func New(c Config) (*Server, error) {
-	if c.Authenticator == nil || c.Backend == nil || (c.TLSManager == nil && (c.CertFile == "" || c.KeyFile == "")) {
+	if c.Accounts == nil || c.Backend == nil || (c.TLSManager == nil && (c.CertFile == "" || c.KeyFile == "")) {
 		return nil, fmt.Errorf("%w: authentication, backend, and TLS certificate/key are required", ErrInvalid)
 	}
 	if c.ListenAddr == "" {
@@ -86,10 +88,23 @@ func New(c Config) (*Server, error) {
 		return nil, err
 	}
 
+	fido, err := newWebAuthnService(c.PublicAddress, c.AttestationCA, c.AllowedAAGUIDs)
+	if err != nil {
+		return nil, err
+	}
+	if manager, ok := c.Backend.(*Manager); ok && manager.config.Accounts != c.Accounts {
+		return nil, fmt.Errorf("%w: the VM manager and gateway must share accounts", ErrInvalid)
+	}
+	if err := c.Accounts.BindRP(context.Background(), strings.ToLower(host)); err != nil {
+		return nil, err
+	}
+
 	return &Server{
-		config: c,
-		tls:    tlsConfig,
-		store:  newSessionStore(),
+		config:    c,
+		fido:      fido,
+		verifyRDP: c.Accounts.verifyRDP,
+		tls:       tlsConfig,
+		store:     newSessionStore(),
 		authSlots: make(
 			chan struct{},
 			8,

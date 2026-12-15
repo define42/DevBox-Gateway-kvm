@@ -42,7 +42,7 @@ test("both creation forms require a separate guest password and confirmation", (
     assert.match(input, /required/);
     assert.doesNotMatch(input, /value=/);
   }
-  assert.match(fields, /different from your gateway password/);
+  assert.match(fields, /initial password for Remote Desktop and Linux/);
   assert.match(html, /<noscript>[\s\S]*{{template "guest-password-fields" "fallback"}}[\s\S]*<\/noscript>/);
   assert.match(html, /id="create-form"[\s\S]*{{template "guest-password-fields" "vm"}}/);
 });

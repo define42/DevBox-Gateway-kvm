@@ -3,7 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
-	"strings"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -34,38 +34,45 @@ func TestAdministratorSessionKeepsVerifiedIdentity(t *testing.T) {
 	}
 }
 
-func TestLoginSessionPreservesSafeDirectoryLogin(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, login string
-		valid       bool
-	}{
-		{name: "directory alias", login: "Alice.Login", valid: true},
-		{name: "empty"},
-		{name: "too long", login: strings.Repeat("a", 129)},
-		{name: "carriage return", login: "alice\rusername:s:bob"},
-		{name: "newline", login: "alice\npassword:s:injected"},
-		{name: "null", login: "alice\x00bob"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			s, _, _, _ := webFixture(t)
-			raw, err := s.newLoginSession(Identity{Username: "alice"}, tc.login, "127.0.0.1", "guest-hash")
-			if !tc.valid {
-				if !errors.Is(err, ErrInvalid) {
-					t.Fatalf("unsafe RDP login accepted: %v", err)
-				}
+type Identity struct {
+	Username string
+	IsAdmin  bool
+}
 
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, sess, ok := s.store.session(raw, "127.0.0.1")
-			if !ok || sess.owner != "alice" || sess.login != tc.login {
-				t.Fatal("session did not preserve separate login and canonical owner")
-			}
-		})
+func testServerAccounts(t *testing.T) *Accounts {
+	t.Helper()
+	db := testAccountStore(t, filepath.Join(t.TempDir(), "state"), true)
+	admin := enrollStoreUser(t, db, Account{}, "operator", 1)
+	enrollStoreUser(t, db, admin, "alice", 3)
+
+	return db
+}
+
+// Existing backend tests start at the authenticated session boundary.
+func (s *Server) newSession(owner, ip, _ string) (string, error) {
+	return s.newIdentitySession(Identity{Username: owner}, ip, "")
+}
+
+func (s *Server) newIdentitySession(identity Identity, ip, _ string) (string, error) {
+	account := Account{Username: identity.Username, IsAdmin: identity.IsAdmin, ID: "fixture-" + identity.Username}
+	if s.config.Accounts != nil {
+		var err error
+		account, err = s.config.Accounts.ByName(context.Background(), identity.Username)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	return s.newLoginSession(account, ip)
+}
+
+func TestLoginSessionRejectsUnsafeIdentity(t *testing.T) {
+	t.Parallel()
+	s := &Server{store: newSessionStore()}
+	for _, user := range []string{"", "root", "bad name", "name\admin", "user\u0000", "A.login"} {
+		if _, err := s.newSession(user, "127.0.0.1", ""); !errors.Is(err, ErrInvalid) {
+			t.Errorf("accepted invalid identity %q", user)
+		}
 	}
 }
 

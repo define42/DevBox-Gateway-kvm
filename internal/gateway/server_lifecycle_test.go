@@ -67,6 +67,8 @@ func TestServerMaintenanceAndShutdownRevokeSessions(t *testing.T) {
 		liveKey, _ := tokenKey(liveToken)
 		expiring := s.store.sessions[expiringKey]
 		live := s.store.sessions[liveKey]
+		expiring.verification = expiringKey
+		live.verification = liveKey
 		expiring.expires = time.Now().Add(time.Second)
 		expiredCtx, expiredCancel := context.WithCancel(t.Context())
 		defer expiredCancel()
@@ -98,10 +100,10 @@ func TestServerMaintenanceAndShutdownRevokeSessions(t *testing.T) {
 		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		if expiredCtx.Err() == nil || expiring.loginPasswordTag != [sha256.Size]byte{} {
+		if expiredCtx.Err() == nil || expiring.verification != [sha256.Size]byte{} {
 			t.Fatal("maintenance did not revoke expired session credentials and leases")
 		}
-		if liveCtx.Err() != nil || live.loginPasswordTag != loginPasswordTag(liveToken, "live-secret") {
+		if liveCtx.Err() != nil || live.verification != liveKey {
 			t.Fatal("maintenance revoked an unexpired session")
 		}
 		s.store.mu.Lock()
@@ -120,7 +122,7 @@ func TestServerMaintenanceAndShutdownRevokeSessions(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if liveCtx.Err() == nil || live.loginPasswordTag != [sha256.Size]byte{} {
+		if liveCtx.Err() == nil || live.verification != [sha256.Size]byte{} {
 			t.Fatal("shutdown retained session credentials or an active lease")
 		}
 		if len(s.store.sessions) != 0 || len(s.store.grants) != 0 || !s.draining {

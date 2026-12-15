@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security · DevBox Gateway</title>
+  <link rel="stylesheet" href="/static/vendor/bootstrap/5.3.9/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/vendor/bootstrap-icons/1.13.2/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/static/theme.css">
+  <script defer src="/static/passkeys.js"></script>
+</head>
+<body class="bg-body-tertiary min-vh-100">
+  <main class="container py-4" id="security" data-csrf="{{.CSRF}}">
+    <header class="d-flex flex-wrap gap-3 justify-content-between align-items-center mb-4">
+      <div><h1 class="h4 mb-1">Security</h1><p class="text-body-secondary mb-0">Signed in as <strong>{{.User}}</strong></p></div>
+      <div class="d-flex gap-2">
+        <a href="/" class="btn btn-outline-secondary btn-sm">My DevBoxes</a>
+        {{if .Admin}}<a href="/admin" class="btn btn-outline-secondary btn-sm">Admin</a>{{end}}
+        <form action="/logout" method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn btn-outline-secondary btn-sm">Logout</button></form>
+      </div>
+    </header>
+    <noscript>Enable JavaScript to verify security changes with a passkey.</noscript>
+    <div id="security-notice" hidden role="status" tabindex="-1"></div>
+    <div class="alert alert-success" id="invitation" hidden>
+      <h2 class="h6">One-time invitation for <span id="invitee"></span></h2>
+      <p class="mb-2">Confirm the recipient’s identity, then share this code privately. It expires in 10 minutes.</p>
+      <div class="d-flex gap-2"><input class="form-control font-monospace" id="invite-code" aria-label="Invitation code" readonly autocomplete="off">
+        <button type="button" id="copy-code" class="btn btn-outline-success">Copy</button>
+        <button type="button" id="close-code" class="btn btn-success">Done</button>
+      </div>
+    </div>
+    <div class="row g-4">
+      <div class="col-12 col-lg-6">
+        <section class="card shadow-sm h-100"><div class="card-body p-4">
+          <h2 class="h5">My passkeys</h2>
+          <p class="text-body-secondary">Keep a spare key in a safe place. {{if .Admin}}Administrators need two credentials. Use separate physical keys.{{else}}Keep at least one key registered.{{end}}</p>
+          <ul class="list-group list-group-flush mb-3">
+            {{range .Security.Keys}}<li class="list-group-item px-0 d-flex gap-2 justify-content-between align-items-center">
+              <span><i class="bi bi-key me-2" aria-hidden="true"></i>Key <code>{{.Fingerprint}}</code></span>
+              {{if $.Security.CanRemove}}<form data-security="remove-key" action="/security/remove-key" method="post">
+                <input type="hidden" name="key" value="{{.ID}}">
+                <button class="btn btn-outline-danger btn-sm" type="submit">Remove</button>
+              </form>{{end}}
+            </li>{{end}}
+          </ul>
+          {{if .Security.CanAdd}}<button type="button" id="add-key" class="btn btn-outline-primary">Add a passkey</button>
+          {{else}}<p>Remove an unused passkey before adding another.</p>{{end}}
+        </div></section>
+      </div>
+      <div class="col-12 col-lg-6">
+        <section class="card shadow-sm h-100"><div class="card-body p-4">
+          <h2 class="h5">Remote Desktop password</h2>
+          <p class="text-body-secondary">Only the RDP password changes here. Use <code>passwd</code> inside Linux to change the desktop login separately.</p>
+          {{if .VMs}}<form data-security="reset-rdp" action="/security/reset-rdp" method="post">
+            <label for="rdp-vm" class="form-label">DevBox</label>
+            <select class="form-select mb-2" id="rdp-vm" name="vm" required>{{range .VMs}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+            <div class="row g-2">
+              <div class="col-md-6"><label for="new-rdp" class="form-label">New RDP password</label>
+                <input class="form-control" type="password" id="new-rdp" name="guest_password" minlength="12" maxlength="255" autocomplete="new-password" required></div>
+              <div class="col-md-6"><label for="confirm-rdp" class="form-label">Confirm password</label>
+                <input class="form-control" type="password" id="confirm-rdp" name="guest_password_confirm" minlength="12" maxlength="255" autocomplete="new-password" required></div>
+            </div>
+            <p class="form-text">Use at least 12 characters. Resetting disconnects active RDP sessions for this VM.</p>
+            <button class="btn btn-outline-primary" type="submit">Reset RDP password</button>
+          </form>{{else}}<p class="mb-0">Create a DevBox to manage its RDP password.</p>{{end}}
+        </div></section>
+      </div>
+    </div>
+    {{if .Admin}}
+    <section class="card shadow-sm mt-4" id="users"><div class="card-body p-4">
+      <h2 class="h5">Users</h2>
+      <form class="row g-3 align-items-end mb-4" action="/security/invite" method="post" data-security="invite">
+        <div class="col-md-5"><label class="form-label" for="username">New username</label>
+          <input class="form-control" id="username" name="username" pattern="[a-z_][a-z0-9._\-]{0,31}" title="Linux username, up to 32 lowercase letters, digits, periods, underscores and hyphens" maxlength="32" autocomplete="off" spellcheck="false" required></div>
+        <div class="col-auto"><div class="form-check mb-2"><input id="admin-role" class="form-check-input" type="checkbox" name="admin"><label for="admin-role" class="form-check-label">Administrator</label></div></div>
+        <div class="col-auto"><button type="submit" class="btn btn-primary">Create invitation</button></div>
+      </form>
+      <div class="table-responsive"><table class="table table-hover align-middle">
+        <thead><tr><th>Username</th><th>Role</th><th>State</th><th>Keys</th><th>Actions</th></tr></thead>
+        <tbody>
+        {{range .Security.Users}}
+          <tr data-username="{{.Username}}"><th scope="row">{{.Username}}</th>
+            <td>{{if .IsAdmin}}Administrator{{else}}User{{end}}</td>
+            <td>{{if .Disabled}}Disabled{{else if .Active}}Active{{else}}Pending enrollment{{end}}</td>
+            <td>{{.KeyCount}}</td>
+            <td class="d-flex flex-wrap gap-2">
+            {{if eq .ID $.Security.AccountID}}Current account{{else}}
+            {{if .Disabled}}<form method="post" action="/security/enable" data-security="enable"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-sm btn-outline-primary">Enable</button></form>
+            {{else}}
+              <form method="post" action="/security/disable" data-security="disable"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-sm btn-outline-danger">Disable</button></form>
+              {{if not .IsAdmin}}<form method="post" action="/security/recover" data-security="recover"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-sm btn-outline-secondary">{{if .Active}}Recover account{{else}}Replace invitation{{end}}</button></form>{{end}}
+            {{end}}{{end}}
+            </td></tr>
+        {{end}}
+        </tbody>
+      </table></div>
+      <p class="form-text mb-0">Recovery revokes the user’s existing keys and sessions. Administrator recovery requires access to the server console.</p>
+    </div></section>
+    {{end}}
+  </main>
+</body>
+</html>

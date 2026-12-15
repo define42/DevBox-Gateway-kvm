@@ -32,9 +32,7 @@ func TestManagedIdentityServesHTTPSAndRDPWithoutSNI(t *testing.T) {
 			TLSManager:    manager,
 			PublicAddress: "gateway.test:443",
 			Backend:       &webBackend{},
-			Authenticator: testAuthenticator(
-				func(context.Context, string, string) (string, error) { return "alice", nil },
-			),
+			Accounts:      testServerAccounts(t),
 		},
 	)
 	if err != nil {
@@ -122,9 +120,7 @@ func TestACMEChallengeConnectionClosesBeforeHTTPDispatch(t *testing.T) {
 			KeyFile:       keyFile,
 			PublicAddress: "gateway.test:443",
 			Backend:       &webBackend{},
-			Authenticator: testAuthenticator(
-				func(context.Context, string, string) (string, error) { return "alice", nil },
-			),
+			Accounts:      testServerAccounts(t),
 		},
 	)
 	if err != nil {

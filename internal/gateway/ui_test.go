@@ -14,6 +14,7 @@ func TestDashboardResourcesHaveRestrictedTypesAndPolicy(t *testing.T) {
 		{"/static/dashboard.css", "text/css"},
 		{"/static/devbox-kvm.css", "text/css"},
 		{"/static/dashboard.js", "text/javascript"},
+		{"/static/passkeys.js", "text/javascript"},
 		{"/static/vendor/bootstrap/5.3.9/bootstrap.min.css", "text/css"},
 		{"/static/vendor/bootstrap-icons/1.13.2/bootstrap-icons.min.css", "text/css"},
 		{"/static/vendor/bootstrap-icons/1.13.2/fonts/bootstrap-icons.woff", "font/woff"},
@@ -35,7 +36,9 @@ func TestDashboardResourcesHaveRestrictedTypesAndPolicy(t *testing.T) {
 			}
 		})
 	}
-	for _, path := range []string{"/static/", "/static/login.html", "/static/README.md", "/static/missing.js"} {
+	for _, path := range []string{
+		"/static/", "/static/login.html", "/static/security.html", "/static/README.md", "/static/missing.js",
+	} {
 		if result := webRequest(s, http.MethodGet, path, "", nil); result.Code != http.StatusNotFound {
 			t.Errorf("unexpected resource exposed at %s: %d", path, result.Code)
 		}
@@ -58,5 +61,55 @@ func TestDashboardLatencyRequiresLiveSession(t *testing.T) {
 	s.store.revoke(key)
 	if result := webRequest(s, http.MethodGet, "/health/latency", session, nil); result.Code != http.StatusSeeOther {
 		t.Fatalf("revoked session accepted: %d", result.Code)
+	}
+}
+
+func TestPasskeySignInPage(t *testing.T) {
+	t.Parallel()
+	s, invite := passkeyServer(t)
+	page := webRequest(s, http.MethodGet, "/login", "", nil)
+	body := page.Body.String()
+	if page.Code != http.StatusOK || !strings.Contains(body, `src="/static/passkeys.js"`) ||
+		!strings.Contains(body, `id="passkey-login"`) || !strings.Contains(body, `id="enrollment-code"`) {
+		t.Fatal("login page lacks passkey sign-in or invitation enrollment")
+	}
+	for _, disallowed := range []string{invite, `name="password"`, `name="username"`, `action="/login"`} {
+		if strings.Contains(body, disallowed) {
+			t.Fatal("login page exposed a code or a legacy password prompt")
+		}
+	}
+}
+
+func TestSecurityPageScopesAccountAndDesktopControls(t *testing.T) {
+	t.Parallel()
+	s, _, stale, _ := webFixture(t)
+	s.config.Accounts = testServerAccounts(t)
+	service, err := newWebAuthnService(s.config.PublicAddress, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.fido = service
+	for _, session := range []string{"", stale} {
+		if w := webRequest(s, http.MethodGet, "/security", session, nil); w.Code != http.StatusSeeOther ||
+			w.Header().Get("Location") != "/login" {
+			t.Fatal("anonymous or stale session reached account settings")
+		}
+	}
+	for _, user := range []string{"alice", "operator"} {
+		raw, err := s.newSession(user, "127.0.0.1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := webRequest(s, http.MethodGet, "/security", raw, nil)
+		body := page.Body.String()
+		if page.Code != http.StatusOK || !strings.Contains(body, `src="/static/passkeys.js"`) ||
+			!strings.Contains(body, `id="add-key"`) || strings.Contains(body, "/security/remove-key") {
+			t.Fatalf("%s: wrong controls for minimum required key count", user)
+		}
+		admin := user == "operator"
+		if strings.Contains(body, "/security/invite") != admin || strings.Contains(body, "/security/recover") != admin ||
+			strings.Contains(body, "secret-work") || strings.Contains(body, "my-work") != (user == "alice") {
+			t.Fatalf("%s: account or desktop access leaked across roles", user)
+		}
 	}
 }

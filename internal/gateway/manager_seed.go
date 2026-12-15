@@ -199,11 +199,12 @@ func (m *Manager) prepareImageWithProgress(
 	}
 	defer input.Close()
 
-	return m.prepareOpenImageWithProgress(ctx, record, passwordHash, input, report)
+	return m.prepareOpenImageWithProgress(ctx, record, passwordHash, input, report, vmAccess{})
 }
 
 func (m *Manager) prepareOpenImageWithProgress(
 	ctx context.Context, record VM, passwordHash string, imageFile *os.File, report func(CreateProgress),
+	access vmAccess,
 ) error {
 	if !validID(record.ID) {
 		return fmt.Errorf("invalid VM identity: %w", ErrInvalid)
@@ -227,7 +228,11 @@ func (m *Manager) prepareOpenImageWithProgress(
 	if err := os.Mkdir(staging, 0o700); err != nil {
 		return fmt.Errorf("create VM staging directory: %w", err)
 	}
+	keepStaging := false
 	defer func() {
+		if keepStaging {
+			return
+		}
 		_ = os.RemoveAll(staging) //nolint:gosec // Private staging path uses the strictly validated VM ID.
 	}()
 	if err := cloneOpenFileWithProgress(ctx, imageFile, filepath.Join(staging, "disk.img"), report); err != nil {
@@ -250,8 +255,25 @@ func (m *Manager) prepareOpenImageWithProgress(
 	if err := reportCreationProgress(ctx, report, CreateProgress{Phase: "finalizing"}); err != nil {
 		return err
 	}
+	// Persist the staging name before saving the verifier. On interruption
+	// startup can find the matching marker without guessing which VMs exist.
+	accounts := m.config.Accounts
+	if accounts != nil {
+		if err := m.vmFiles().SyncDirectory(root); err != nil {
+			return fmt.Errorf("sync VM staging directory: %w", err)
+		}
+		if err := accounts.bindVM(ctx, record, access); err != nil {
+			return err
+		}
+	}
 	dir := m.directory(record.ID)
 	if err := unix.Renameat2(unix.AT_FDCWD, staging, unix.AT_FDCWD, dir, unix.RENAME_NOREPLACE); err != nil {
+		if accounts != nil {
+			cleanupErr := accounts.forgetVM(ctx, record.ID)
+			keepStaging = cleanupErr != nil
+			err = errors.Join(err, cleanupErr)
+		}
+
 		return fmt.Errorf("publish VM directory: %w", err)
 	}
 	if err := m.vmFiles().SyncDirectory(root); err != nil {
@@ -263,7 +285,7 @@ func (m *Manager) prepareOpenImageWithProgress(
 			return errors.Join(errVMPublished, syncErr, rollbackErr)
 		}
 
-		return errors.Join(syncErr, m.cleanupDeletedVM(pending))
+		return errors.Join(syncErr, m.cleanupStagedVM(pending, record.ID))
 	}
 
 	return nil

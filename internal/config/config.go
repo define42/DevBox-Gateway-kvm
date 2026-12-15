@@ -45,17 +45,8 @@ const (
 	ACME_ENABLE                = "ACME_ENABLE"
 	ACME_EMAIL                 = "ACME_EMAIL"
 	ACME_CA                    = "ACME_CA"
-	AUTH_FILE                  = "AUTH_FILE"
-	LDAP_URL                   = "LDAP_URL"
-	LDAP_BASE_DN               = "LDAP_BASE_DN"
-	LDAP_USER_DOMAIN           = "LDAP_USER_DOMAIN"
-	LDAP_USER_FILTER           = "LDAP_USER_FILTER"
-	LDAP_USERNAME_ATTRIBUTE    = "LDAP_USERNAME_ATTRIBUTE"
-	LDAP_REQUIRED_GROUP        = "LDAP_REQUIRED_GROUP"
-	ADMIN_GROUP                = "ADMIN_GROUP"
-	LDAP_CA_FILE               = "LDAP_CA_FILE"
-	LDAP_INSECURE_LOOPBACK     = "LDAP_INSECURE_LOOPBACK"
-	LDAP_AUTH_TIMEOUT          = "LDAP_AUTH_TIMEOUT"
+	FIDO_ATTESTATION_CA        = "FIDO_ATTESTATION_CA"
+	FIDO_ALLOWED_AAGUIDS       = "FIDO_ALLOWED_AAGUIDS"
 	SESSION_TTL                = "SESSION_TTL"
 	MAX_SESSIONS               = "MAX_SESSIONS"
 	MAX_CONCURRENT_CONNECTIONS = "MAX_CONCURRENT_CONNECTIONS"
@@ -145,24 +136,15 @@ func NewSettings() *Settings {
 	s.SetDuration(VM_STOP_TIMEOUT, "Maximum time to wait for a desktop to stop", 30*time.Second)
 
 	s.SetString(LISTEN_ADDR, "Shared HTTPS and RDP TCP listener", "127.0.0.1:8443")
-	s.SetString(PUBLIC_ADDRESS, "Hostname:port written to downloaded RDP files", "localhost:8443")
+	s.SetString(PUBLIC_ADDRESS, "Permanent HTTPS hostname:port for FIDO2 and RDP", "localhost:8443")
 	s.SetString(CERT_FILE, "Optional PEM server certificate; otherwise generate a certificate or use ACME", "")
 	s.SetString(KEY_FILE, "PEM private key matching CERT_FILE", "")
 	s.SetBool(ACME_ENABLE, "Obtain and renew a certificate for the public hostname using ACME TLS-ALPN-01", false)
 	s.SetString(ACME_EMAIL, "ACME account email address", "")
 	s.SetString(ACME_CA, "ACME CA: production, staging, or directory URL", "production")
 
-	s.SetString(AUTH_FILE, "Private bcrypt JSON file for loopback development; excludes LDAP", "")
-	s.SetString(LDAP_URL, "LDAP URL; ldap:// upgrades with StartTLS", "")
-	s.SetString(LDAP_BASE_DN, "LDAP search base DN", "")
-	s.SetString(LDAP_USER_DOMAIN, "Optional UPN domain for user binding", "")
-	s.SetString(LDAP_USER_FILTER, "LDAP filter with one %s placeholder for the bind identifier", "")
-	s.SetString(LDAP_USERNAME_ATTRIBUTE, "Canonical account attribute: bare Linux name or name@LDAP_USER_DOMAIN", "uid")
-	s.SetString(LDAP_REQUIRED_GROUP, "Optional required memberOf group DN", "")
-	s.SetString(ADMIN_GROUP, "Direct memberOf group name or DN granting administrator access; empty disables admins", "")
-	s.SetString(LDAP_CA_FILE, "Private LDAP CA PEM file", "")
-	s.SetBool(LDAP_INSECURE_LOOPBACK, "Allow plaintext LDAP only on a loopback IP for tests", false)
-	s.SetDuration(LDAP_AUTH_TIMEOUT, "Maximum duration of an LDAP authentication attempt", 10*time.Second)
+	s.SetString(FIDO_ATTESTATION_CA, "PEM file of trusted FIDO2 device attestation roots", "")
+	s.SetString(FIDO_ALLOWED_AAGUIDS, "Comma-separated list of allowed authenticator model UUIDs", "")
 	s.SetDuration(SESSION_TTL, "Authenticated session lifetime", 8*time.Hour)
 	s.SetInt(MAX_SESSIONS, "Maximum number of authenticated sessions", 1024)
 	s.SetInt(MAX_CONCURRENT_CONNECTIONS, "Maximum simultaneous authenticated HTTPS and RDP connections", 128)

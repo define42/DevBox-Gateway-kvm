@@ -1042,7 +1042,7 @@ namespace DevBox.RdpSmoke
             Check(ClientDiagnostics.LocalDisconnectDescription(true, delegate { throw new Exception("description unavailable"); }) == null);
             string token = new string('a', 64);
             string valid = "full address:s:example.invalid:3390\r\nusername:s:test-user\r\nloadbalanceinfo:s:" + token + "\r\n" +
-                "screen mode id:i:2\r\nuse multimon:i:0\r\nsession bpp:i:32\r\nauthentication level:i:2\r\n" +
+                "screen mode id:i:2\r\nuse multimon:i:0\r\nsession bpp:i:32\r\nauthentication level:i:1\r\n" +
                 "enablecredsspsupport:i:1\r\nnegotiate security layer:i:1\r\nprompt for credentials:i:1\r\n" +
                 "prompt for credentials on client:i:1\r\nautoreconnection enabled:i:0\r\nredirectclipboard:i:1\r\n" +
                 "audiomode:i:0\r\naudiocapturemode:i:0\r\n";
@@ -1056,7 +1056,7 @@ namespace DevBox.RdpSmoke
             try { profile.RequireLoopback(); } catch (SmokeFailure) { nonlocalRejected = true; }
             Check(nonlocalRejected);
             foreach (string bad in new[] { valid + "username:s:duplicate\r\n", valid.Replace("session bpp:i:32", "session bpp:s:32"),
-                valid.Replace("authentication level:i:2", "authentication level:i:0"), valid.Replace("enablecredsspsupport:i:1", "enablecredsspsupport:i:0"),
+                valid.Replace("authentication level:i:1", "authentication level:i:0"), valid.Replace("enablecredsspsupport:i:1", "enablecredsspsupport:i:0"),
                 valid.Replace(token, token + " "), valid.Replace("example.invalid:3390", "user@example.invalid"),
                 valid.Replace("example.invalid:3390", "example.invalid/path"), valid + "unknown:i:1\r\n" })
             {

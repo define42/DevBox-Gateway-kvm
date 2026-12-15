@@ -46,23 +46,23 @@ func TestRDPRequiresFreshCredentialsForTheGrantOwner(t *testing.T) {
 			currentPassword: "rdp-password", identity: "alice", allowed: true,
 		},
 		{
-			name: "login alias", username: "alice.login", password: "rdp-password",
-			currentPassword: "rdp-password", identity: "alice", allowed: true,
+			name: "wrong login", username: "alice.login", password: "rdp-password",
+			currentPassword: "rdp-password", identity: "alice",
 		},
 		{
 			name: "another valid account", username: "bob", password: "rdp-password",
 			currentPassword: "rdp-password", identity: "bob",
 		},
 		{
-			name: "old password after directory change", username: "alice", password: "rdp-password",
+			name: "old password after RDP reset", username: "alice", password: "rdp-password",
 			currentPassword: "new-password", identity: "alice",
 		},
 		{
-			name: "current password after directory change", username: "alice", password: "new-password",
+			name: "current password after RDP reset", username: "alice", password: "new-password",
 			currentPassword: "new-password", identity: "alice", allowed: true,
 		},
 		{
-			name: "directory access revoked", username: "alice", password: "rdp-password",
+			name: "account disabled", username: "alice", password: "rdp-password",
 			currentPassword: "rdp-password", identity: "alice", revoked: true,
 		},
 	} {

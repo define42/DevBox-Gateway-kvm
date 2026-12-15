@@ -13,17 +13,8 @@ GATEWAY_STATE ?= ./.devbox-kvm-gateway
 GATEWAY_IMAGE ?=
 IMAGE ?= ubuntu26.04-gnome
 IMAGE_VERSION ?= 0.0.0
+GATEWAY_ADMIN ?= administrator
 GATEWAY_ARGS ?=
-LDAP_PORT ?= 1636
-GATEWAY_LDAP_LOCAL ?= 1
-GATEWAY_LDAP_URL ?= ldaps://127.0.0.1:$(LDAP_PORT)
-GATEWAY_LDAP_BASE_DN ?= dc=glauth,dc=com
-GATEWAY_LDAP_DOMAIN ?= example.com
-GATEWAY_LDAP_FILTER ?= (mail=%s)
-GATEWAY_LDAP_USERNAME_ATTRIBUTE ?= mail
-GATEWAY_LDAP_REQUIRED_GROUP ?= ou=team10_r,ou=groups,dc=glauth,dc=com
-GATEWAY_LDAP_ADMIN_GROUP ?= devbox-admins
-GATEWAY_LDAP_CA ?= ./testldap/.tls/cert.pem
 # Firmware paths for standalone developer boots and smoke tests.
 OVMF_CODE ?= internal/gateway/firmware/OVMF_CODE_4M.fd
 OVMF_VARS ?= internal/gateway/firmware/OVMF_VARS_4M.fd
@@ -159,21 +150,6 @@ qcow2: generate
 freerdp:
 	./tools/build-freerdp.sh
 
-# Local native Gateway: HTTPS UI/auth and token-routed RDP share port 8443.
-.PHONY: ldap ldap-stop gateway-ldap-test
-ldap:
-	./testldap/generate-cert.sh
-	LDAP_PORT="$(LDAP_PORT)" docker compose -f testldap/compose.yaml up -d ldap
-	./testldap/wait-ready.sh "$(LDAP_PORT)"
-
-ldap-stop:
-	LDAP_PORT="$(LDAP_PORT)" docker compose -f testldap/compose.yaml stop ldap
-
-gateway-ldap-test: ldap
-	DEVBOX_KVM_TEST_LDAP_URL="ldaps://127.0.0.1:$(LDAP_PORT)" \
-		DEVBOX_KVM_TEST_LDAP_CA="$(abspath testldap/.tls/cert.pem)" \
-		CGO_ENABLED=1 $(GO) test -race ./internal/gateway -run '^TestBundledLDAP' -count=1
-
 # Rebuild and recreate the container after source or configuration changes.
 .PHONY: gateway-docker
 gateway-docker:
@@ -192,19 +168,13 @@ docker docker-purego:
 # Retain the GATEWAY_* make variables as defaults for existing invocations.
 gateway: export DATA_ROOT_DIR ?= $(GATEWAY_STATE)
 gateway: export BASE_IMAGE ?= $(GATEWAY_IMAGE)
-gateway: export LDAP_URL ?= $(GATEWAY_LDAP_URL)
-gateway: export LDAP_BASE_DN ?= $(GATEWAY_LDAP_BASE_DN)
-gateway: export LDAP_USER_DOMAIN ?= $(GATEWAY_LDAP_DOMAIN)
-gateway: export LDAP_USER_FILTER ?= $(GATEWAY_LDAP_FILTER)
-gateway: export LDAP_USERNAME_ATTRIBUTE ?= $(GATEWAY_LDAP_USERNAME_ATTRIBUTE)
-gateway: export LDAP_REQUIRED_GROUP ?= $(GATEWAY_LDAP_REQUIRED_GROUP)
-gateway: export ADMIN_GROUP ?= $(GATEWAY_LDAP_ADMIN_GROUP)
-gateway: export LDAP_CA_FILE ?= $(GATEWAY_LDAP_CA)
 
-.PHONY: gateway
-ifeq ($(GATEWAY_LDAP_LOCAL),1)
-gateway: ldap
-endif
+.PHONY: gateway-init gateway
+gateway-init: export DATA_ROOT_DIR ?= $(GATEWAY_STATE)
+gateway-init: generate
+	CGO_ENABLED=0 $(GO) build -o devbox-kvm .
+	./devbox-kvm accounts init -user "$(GATEWAY_ADMIN)"
+
 gateway: generate
 	CGO_ENABLED=0 $(GO) build -o devbox-kvm .
 	@set -eu; mkdir -p -m 700 "$(DATA_ROOT_DIR)"; \
@@ -216,5 +186,5 @@ gateway: generate
 		qemu-img convert -f qcow2 -O qcow2 "$(QCOW2_IMAGE)" "$$tmp"; \
 		ln -- "$$tmp" "$(BASE_IMAGE)"; \
 	fi
-	@echo "Open https://localhost:8443 and sign in with your LDAP account. See testldap/README.md for local accounts."
+	@echo "Sign in with a passkey at your configured HTTPS address. On first setup run make gateway-init first."
 	./devbox-kvm serve $(GATEWAY_ARGS)

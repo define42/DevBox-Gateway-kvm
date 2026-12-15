@@ -116,8 +116,6 @@ def check(dist):
         state = root / "uninitialized-state"
         failure = subprocess.run([
             str(extracted / "usr/bin/devbox-kvm"), "serve",
-            "-ldap-url", "ldaps://directory.example.com",
-            "-ldap-base-dn", "dc=example,dc=com",
             "-state", str(state), "-vm-cgroup-root", "",
         ], env={}, text=True, capture_output=True, timeout=15, check=False)
         require(failure.returncode == 78,

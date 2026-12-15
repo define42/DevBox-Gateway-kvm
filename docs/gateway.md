@@ -8,46 +8,39 @@ and its graphical login. It does not create a separate guest XRDP session.
 
 For installation, use the [native DEB/RPM packages](packages.md). The packaged
 service reads `/etc/devbox-kvm/devbox-kvm.env`, stores state in
-`/var/lib/devbox-kvm`, and supplies its own private cgroup delegation. Configure
-your LDAP directory before enabling the service.
+`/var/lib/devbox-kvm`, and supplies its own private cgroup delegation.
+Initialize the first administrator as the owner of the state directory
+before enabling the service.
 
 The local development commands below run from the repository root. See the
 [README](../README.md) for host requirements and the project overview.
 
 ## Local development setup
 
-The example uses embedded OVMF firmware, Docker with the Compose plugin,
-and OpenSSL. Image imports use the built-in Go QCOW2 normalizer.
+The example uses embedded OVMF firmware and a local SQLite account database.
+Image imports use the built-in Go QCOW2 normalizer.
 No desktop image is required at startup. The `make gateway` target builds with
 the bundled pure Go H.264 encoder and requires no C compiler or native codec SDK.
 
+Choose a permanent hostname before first startup. The default `localhost:8443`
+works on the same host. For other clients, configure
+[remote access](#remote-access) first. Use a fresh private state directory.
 Prepare the private cgroup v2 subtree described under
-[`serve` options](#serve-options), then pass its path when launching the gateway
-as a non-root user:
+[`serve` options](#serve-options). Run these commands as a non-root user.
 
 ```bash
 export VM_CGROUP_ROOT=/path/to/delegated-subtree
+make gateway-init GATEWAY_ADMIN=administrator  # Once only
 make gateway
 ```
 
 This helper does not create or delegate the subtree. An unset or invalid
 `VM_CGROUP_ROOT` prevents gateway startup, including the management dashboard.
 
-Open **https://localhost:8443** and accept the locally generated self-signed
-certificate for this development instance. The bundled directory provides these
-public demo credentials:
-
-| Account | Password | Access |
-| --- | --- | --- |
-| `johndoe` | `dogood` | User |
-| `testuser` | `dogood` | User |
-| `administrator` | `dogood` | Administrator |
-
-The bundled GLAuth service listens on `127.0.0.1:1636` using verified LDAPS.
-Stopping the gateway leaves this directory running. Use `make ldap` to start it
-separately and `make ldap-stop` to stop it. See the
-[LDAP setup](../testldap/README.md) for every demo account, certificate handling,
-external-directory variables, and authentication tests.
+Keep the enrollment code printed by `make gateway-init` private. Trust the
+[gateway certificate](#gateway-certificates-and-acme) on your client, open
+**https://localhost:8443** and [register the administrator's two keys](#accounts-and-security-keys).
+Use `make gateway` alone on subsequent starts.
 
 A new gateway starts with an empty image catalog in `.devbox-kvm-gateway/images`.
 Sign in as `administrator`, open **Admin → Base Images**, and upload a compatible
@@ -61,8 +54,7 @@ normalized without an external conversion tool.
 | `GATEWAY_STATE` | `./.devbox-kvm-gateway` | Private persistent state. |
 | `GATEWAY_IMAGE` | Empty | Optional protected default image; if set and absent, converted from `QCOW2_IMAGE`. |
 | `GATEWAY_ARGS` | Empty | Additional `serve` flags. |
-| `GATEWAY_LDAP_LOCAL` | `1` | Set to `0` to skip the bundled directory. |
-| `LDAP_PORT` | `1636` | Bundled directory's host port. |
+| `GATEWAY_ADMIN` | `administrator` | Permanent username for the first account created by `make gateway-init`. |
 
 The executable reads [environment configuration](configuration.md). These Make
 variables remain helper aliases for the local setup; explicit `serve` flags
@@ -81,22 +73,18 @@ external conversion tool.
 
 ### Run the gateway directly
 
-To build the application and start LDAP separately:
+To run without the Make startup helper, build the binary and initialize a
+new installation once. Skip `accounts init` if you already ran `make gateway-init`.
 
 ```bash
 make devbox-kvm
-make ldap
-VM_CGROUP_ROOT=/path/to/delegated-subtree \
-LDAP_URL=ldaps://127.0.0.1:1636 LDAP_BASE_DN=dc=glauth,dc=com \
-LDAP_USER_DOMAIN=example.com LDAP_USER_FILTER='(mail=%s)' \
-LDAP_USERNAME_ATTRIBUTE=mail \
-LDAP_REQUIRED_GROUP=ou=team10_r,ou=groups,dc=glauth,dc=com \
-ADMIN_GROUP=devbox-admins LDAP_CA_FILE=./testldap/.tls/cert.pem \
-./devbox-kvm serve
+./devbox-kvm accounts init -user administrator
+VM_CGROUP_ROOT=/path/to/delegated-subtree ./devbox-kvm serve
 ```
 
-Open the same **https://localhost:8443** page and use the demo accounts above.
-Sign in as `administrator` to upload the first template if the catalog is empty.
+Use the same `DATA_ROOT_DIR` for the account commands and service. The default
+is `.devbox-kvm-gateway`. The account commands accept `-data-dir` and `serve`
+accepts `-state`.
 The gateway extracts its embedded OVMF pair under `DATA_ROOT_DIR/firmware`. No
 host OVMF installation or firmware configuration is required.
 `CGO_ENABLED=0 go build -o devbox-kvm .` is also supported; catalog
@@ -104,6 +92,79 @@ imports, including compressed QCOW2 images, work in that build too.
 As with `make gateway`, prepare the [required VM cgroup delegation](#serve-options)
 before launching `serve`. Startup checks verify kernel confinement, KVM access,
 and cgroup delegation before initializing gateway TLS or desktop state.
+
+## Accounts and security keys
+
+Browser sign-in uses discoverable FIDO2/WebAuthn credentials. Use a browser with
+JavaScript enabled and an authenticator that supports user verification, such as a
+YubiKey with a FIDO2 PIN. Enter the PIN only in the browser or operating system
+security prompt. There is no password fallback, public registration or demo account.
+
+### First sign-in and invitations
+
+1. On a new installation, the local state owner runs `accounts init` as above.
+   The command creates a private `accounts.db` and prints a one-time enrollment
+   code valid for ten minutes. Keep it out of logs, chat and shell history.
+2. On the gateway's HTTPS sign-in page, choose **Register a security key**.
+   Enter the code, select **Register key** and complete verification.
+   Administrators must enroll a second, distinct credential. The browser
+   fills in a new code. Switch to your spare key and select
+   **Register backup key** within ten minutes. Store the spare separately.
+   Two credentials alone cannot prove use of separate physical devices.
+3. Choose **Sign in with a passkey**. Open **Security** on the dashboard
+   or **Users** in Admin. Enter a permanent username. It becomes the Linux
+   username and RDP login, and remains reserved after account disablement.
+   Choose 1–32 lowercase letters, digits, periods, underscores or hyphens,
+   beginning with a letter or underscore. The name `root` is reserved.
+4. Select **Administrator** only if the recipient needs that role. Select
+   **Create invitation** and verify with your passkey. Confirm the recipient's
+   identity, then deliver the code privately and select **Done**. The recipient
+   registers a key the same way. A standard account needs one credential.
+   Encourage everyone to add a backup.
+
+### Key management and recovery
+
+Open **Security** to manage up to 16 passkeys per account. Sensitive actions
+require fresh passkey verification. Register a replacement before removing a key if removal
+would leave fewer than the required number. Removing a key signs you out of
+all sessions.
+
+An administrator can disable a different account, re-enable it or start recovery
+for a regular user. Verify the user's identity before issuing a new code. Disabling
+an account revokes sessions and pending invitations. Re-enable a disabled account
+before starting recovery. Recovery invalidates all prior keys, sessions and
+invitations for that account. The replacement code expires in ten minutes.
+
+Use the local recovery command for an administrator, including an expired
+first or second enrollment code. Shut down desktops, stop the gateway, and
+run as the owner of its state. For a source installation using the default path,
+run the following command and then restart the gateway.
+
+```bash
+./devbox-kvm accounts recover -data-dir .devbox-kvm-gateway -user administrator
+```
+
+Use the printed code for **Register a security key**. Recovery preserves
+the account ID and VM ownership. Never replace the account database to recover
+a login. The service requires the original database and an ownership record for
+each managed VM. Back up the entire private state tree while stopped.
+
+### Restricting authenticator models
+
+By default, the gateway accepts verified discoverable passkeys, including
+compatible platform and synced passkeys. To restrict sign-in to approved
+security keys, set **both** [hardware policy settings](configuration.md#authentication-and-sessions)
+before enrollment. Supply a PEM file of trusted device attestation roots in
+`FIDO_ATTESTATION_CA` and a comma-separated list of approved authenticator
+model UUIDs in `FIDO_ALLOWED_AAGUIDS`. Obtain these values from your key
+manufacturer. The device certificate roots are separate from gateway TLS trust.
+
+This policy requests direct attestation, checks the packed attestation chain
+and model, and excludes backup-eligible credentials. A key or browser that
+cannot supply the required evidence will fail enrollment. The gateway also
+checks existing credentials at sign-in. Test both administrator keys before
+tightening a policy so you retain access. For details on interpreting device
+certificates, see [Yubico's attestation guide](https://developers.yubico.com/WebAuthn/Concepts/Securing_WebAuthn_with_Attestation.html).
 
 ## Create and connect to a desktop
 
@@ -113,18 +174,17 @@ valid `VM_CGROUP_ROOT`:
 1. Sign in, select **Create DevBox**, enter a name, and choose a **Base Image**.
    Names use lowercase letters, digits, and interior hyphens, up to 63 characters.
    Names must be unique within your account.
-   Enter a **DevBox password** for the guest and repeat it in **Confirm DevBox
-   password**. It must contain at least 12 characters, fit within 511 UTF-8
-   bytes, and differ from the password you used to sign in to the gateway.
-   Blank passwords and control characters are rejected. Save a unique password
-   for each VM in your password manager.
+   Enter and confirm a unique **DevBox password**. Use at least 12 characters
+   and at most 511 UTF-8 bytes and 255 UTF-16 code units. Blank passwords and
+   control characters are rejected. Save the password in your password manager.
+   It initializes both the VM's RDP password and the Linux account password.
 2. Wait for creation to finish. The dialog reports disk-copy progress, then
    configuration and finalization. A filesystem clone can complete immediately;
    reaching 100% copy progress does not by itself mean finalization has finished.
 3. Select **Start**. A `running` state means the private RDP console responds;
    firmware, cloud-init, and the desktop may still be booting.
 4. Select **RDP** and open the downloaded file within two minutes, while keeping
-   your browser session signed in. Enter your current gateway password at the RDP
+   your browser session signed in. Enter the VM's RDP password at the
    client's credential prompt. For a locally built FreeRDP client:
 
    ```bash
@@ -140,15 +200,17 @@ If the progress connection is interrupted, check the dashboard before retrying;
 creation may have finished before the browser lost its response.
 
 Each VM receives an independent clone of the selected image, a private firmware
-variables file, a NoCloud seed, and a private TLS identity. Renaming a directory
-account does not migrate VM ownership. LDAP and Linux password changes are
-independent.
+variables file, a NoCloud seed and a private TLS identity. The gateway keeps
+a salted Argon2id verifier for RDP in `accounts.db`. Linux receives its own
+salted SHA-512 crypt hash via cloud-init. Neither sign-in changes the other.
 
-**After an upgrade**, existing VMs keep their current Linux passwords. If an
-older VM still shares a password with LDAP, run `passwd` in the guest to set a
-unique Linux password and change the LDAP password separately. Changing a
-Linux password leaves the original hash in the provisioning seed and any
-backups. Keep those files private.
+| To change | Where | Effect |
+| --- | --- | --- |
+| RDP password | **Security** in the dashboard, with fresh passkey verification | Disconnects active RDP sessions for this VM. Download a new RDP file and enter the new password. |
+| Linux password | Run `passwd` inside the desktop | Changes guest login and `sudo`. The original seed and backups still contain the initial password hash. |
+
+Keep both the seed and backups private. Use a different DevBox password for
+each VM. If you suspect password disclosure, rotate both passwords.
 
 Managed UEFI desktops display through virtio-gpu. Keyboard input uses PS/2;
 pointer input uses PS/2 during firmware boot and switches to an absolute
@@ -242,32 +304,29 @@ See [profiling setup and limitations](performance.md#optional-administrator-cpu-
 
 ### RDP identity and routing
 
-The downloaded file contains your LDAP login name in `username` and a random
-routing token in `loadbalanceinfo`. The RDP client must submit your current gateway
-password. The gateway validates it with the configured LDAP authenticator (or the
-development authentication file) on every connection, including required-group
-membership, and requires the resulting account to own the selected VM. A client
-`Domain` hint does not override the gateway's configured directory. Login aliases
-remain usable when the LDAP login differs from the canonical VM owner name.
+The downloaded file contains the account name in `username` and a random
+routing token in `loadbalanceinfo`. Keep the supplied username. On every
+connection the gateway verifies the active account and browser session,
+checks ownership and compares the VM's RDP password against its Argon2id
+verifier. The Linux guest can still be booting at this point.
 
 The routing token is sent in the initial RDP negotiation before TLS, so it is
 visible on the wire. It only selects the desktop and browser session; possession
 of it is insufficient to authenticate. Username and password are sent inside TLS.
 Trust the gateway's certificate in the RDP client. The file contains no saved
 password, and the gateway removes the password before forwarding Client Info to
-the VM console. This gateway check is separate from the guest's graphical login;
-existing guest passwords do not change when an LDAP password changes.
+the VM console. A locked Linux screen still prompts for the guest password.
 
 A grant is single use, expires after two minutes or when its browser session
 expires, and is bound to the session, client IP, VM, and owner. Downloading a new
 file for the same VM in that session invalidates the previous unused grant.
 Successful password validation consumes the grant; rejected credentials do not.
 Download again after a successful connection closes or the grant expires. Browser
-and RDP connections must reach the gateway from the same source IP. Web and RDP
-password checks share the gateway's limit of 10 attempts per source IP per minute
-(including successes), and at most eight simultaneous authentication checks. A web
-login followed by an RDP connection uses two attempts; allow for this when several
-users share an office NAT.
+and RDP connections must reach the gateway from the same source IP.
+Unauthenticated WebAuthn starts and RDP password checks share a limit of 10
+attempts per source IP per minute, including successes. Account operations
+initiated while signed in have a separate WebAuthn limit of 20 starts per
+session per minute. Allow for users sharing an office NAT.
 
 Browser sessions last eight hours by default. Logout and session expiry revoke
 unused grants and close active RDP connections. The gateway also closes an RDP
@@ -279,10 +338,11 @@ own VMs.
 
 The downloaded profile sets `enablecredsspsupport:i:1`, allowing the client to
 advertise CredSSP and use its normal credential prompt. The gateway does not
-implement server-side NLA: protocol negotiation selects TLS, and the client sends
-the entered password in the TLS-protected Client Info packet. The profile retains
-`authentication level:i:2` so the client continues to authenticate the gateway's
-certificate; it contains neither a password nor a `public mode` setting.
+implement server-side NLA. The gateway selects TLS and the client sends the
+password in the encrypted Client Info packet. The profile uses
+`authentication level:i:1` to refuse a connection when server authentication
+fails. Configure [certificate trust](#gateway-certificates-and-acme) before
+connecting. The file contains no password.
 
 The guest console accepts one RDP connection at a time. Managed VMs enable H.264,
 with bitmap fallback for clients without AVC420 support. AVC420 pacing adapts
@@ -329,8 +389,8 @@ the client disables audio or lacks support for the offered format. After an
 upgrade, stop and start existing VMs from the dashboard to apply the change.
 See [audio requirements and troubleshooting](runtime.md#audio).
 
-Clipboard redirection and microphone capture are not implemented. The
-downloaded file's clipboard preference does not add server-side support.
+The gateway does not support clipboard redirection or microphone capture.
+The downloaded RDP file explicitly disables both.
 
 RDP access must use the dashboard's downloaded file and authenticate through the
 gateway. Standalone `boot -rdp` listeners and the direct `make rdp` helper are
@@ -350,9 +410,9 @@ connections are closed before protocol negotiation or TLS work.
 A connection must authenticate within ten seconds of TCP acceptance. Completing
 TLS, fetching the login page, or sending partial requests does not reset this
 budget. HTTPS requires a valid browser session or a successful login; RDP requires
-credential validation. Browser clients can reconnect if a login-page connection
-expires while the user is entering credentials. Existing password-attempt limits
-are independent of these connection limits.
+credential validation. Browser clients can reconnect while waiting for the
+user to verify a passkey. Authentication attempt limits are independent of
+these connection limits.
 
 Per-source limits use the TCP peer address, normalize IPv4-mapped addresses, and
 group IPv6 addresses by /64. Forwarded headers do not change this identity. Shared
@@ -473,12 +533,12 @@ backing-file dependency.
 
 ## Gateway certificates and ACME
 
-Without TLS settings, the gateway generates a self-signed certificate for the host
-in `PUBLIC_ADDRESS` and persists it as `<state>/gateway.crt` and
-`<state>/gateway.key`. This works on loopback and LAN listeners. Trust the
-certificate in your browser and RDP client before using it. A generated certificate
-is refreshed at startup when it expires or the public hostname changes, preserving
-its private key.
+With no TLS settings, the gateway creates `<state>/gateway.crt` for the host
+in `PUBLIC_ADDRESS` and keeps the private key in `<state>/gateway.key`.
+Verify the certificate directly on the gateway host and establish trust for
+`gateway.crt` on the client before using the browser or RDP. Keep the private
+key on the server. The gateway refreshes an expired certificate at startup.
+Use the same public hostname throughout the life of the WebAuthn database.
 
 Set `CERT_FILE=/path/to/fullchain.pem` and `KEY_FILE=/path/to/key.pem` to use your
 own matching PEM identity. The gateway reads these regular files without modifying
@@ -503,22 +563,23 @@ ACME accounts, cached certificates, and renewal state persist under
 state backups. See the [Docker TLS guide](docker.md#tls-and-acme) for Compose
 settings and a migration from the former certificate helper service.
 
-## LDAP and remote access
+## Remote access
 
-For a remote deployment, enable ACME or supply a certificate trusted by both web
-browsers and RDP clients. The executable supplies the OVMF firmware.
-An administrator uploads image templates after startup:
+Set the final `PUBLIC_ADDRESS` before first startup. Use a DNS hostname with a
+port, or `localhost` for local development. The gateway records the hostname as
+its WebAuthn relying party ID in `accounts.db` and refuses a different hostname.
+The browser must use the exact configured HTTPS origin, including nonstandard
+ports. An IP address is unsuitable as a relying party ID.
+
+Enable ACME or supply a certificate trusted by both browsers and RDP clients.
+After initializing the first administrator, start the gateway with your
+deployment settings. This example uses a supplied certificate.
 
 ```bash
 DATA_ROOT_DIR=/var/lib/devbox-kvm \
 VM_CGROUP_ROOT=/path/to/delegated-subtree \
 LISTEN_ADDR=0.0.0.0:8443 PUBLIC_ADDRESS=desktops.example.com:8443 \
 CERT_FILE=/etc/devbox-kvm/fullchain.pem KEY_FILE=/etc/devbox-kvm/key.pem \
-LDAP_URL=ldaps://directory.example.com LDAP_BASE_DN=dc=example,dc=com \
-LDAP_USER_DOMAIN=example.com LDAP_USERNAME_ATTRIBUTE=sAMAccountName \
-LDAP_USER_FILTER='(userPrincipalName=%s)' \
-LDAP_REQUIRED_GROUP='CN=Desktop Users,OU=Groups,DC=example,DC=com' \
-ADMIN_GROUP='CN=Desktop Admins,OU=Groups,DC=example,DC=com' \
 ./devbox-kvm serve
 ```
 
@@ -532,45 +593,10 @@ the RDP connection; deployment must preserve direct TCP access and client source
 addresses. The gateway does not use forwarded HTTP headers to determine the
 session's client IP.
 
-The gateway binds to LDAP with the submitted username and password, appending
-`@domain` when configured. It then searches for exactly one matching entry. The
-filter contains one `%s` placeholder, filled with the escaped bind identifier.
-The canonical username attribute must contain one supported lowercase Linux
-account name, or an email address matching `LDAP_USER_DOMAIN`; the local part then
-identifies the VM owner. Sign in with the bare account name.
-
-`LDAP_REQUIRED_GROUP` restricts login using direct `memberOf` membership.
-`ADMIN_GROUP` grants the admin role using the same direct membership check.
-Both accept a group name or full DN and compare case-insensitively. Nested groups
-are not expanded, and administrators must still satisfy the login restriction.
-An empty admin-group setting disables administrator access. An account named
-`administrator` has no special privilege by name alone.
-
-Membership and roles are captured at login. Sign out and in after membership
-changes. The gateway does not derive guest credentials from the LDAP password.
-Each desktop gets its own guest password during [creation](#create-and-connect-to-a-desktop).
-To reject exact password reuse, the gateway keeps a comparison tag in memory
-for the lifetime of the browser session. The tag uses HMAC-SHA-256 keyed by
-the random session cookie. The gateway checks up to ten matching password
-and confirmation pairs per minute per session. It never sends a proposed guest
-password to the directory.
-
-`ldaps://` negotiates verified TLS immediately. `ldap://` upgrades with StartTLS.
-Use `LDAP_CA_FILE` for a private CA; otherwise system trust is used. The explicit
-`LDAP_INSECURE_LOOPBACK=true` test option permits plaintext only for an `ldap://`
-URL with a loopback IP.
-
-The bundled setup requires `team10_r` and grants admin to `devbox-admins`. It uses
-no generated-auth-file fallback. Old `auth.json` and
-`auth.json.credentials.json` files are not read by the LDAP setup, and old
-`developer` workspaces are not reassigned to `johndoe`. For all
-`GATEWAY_LDAP_*` Make variables and an external-directory example, see the
-[LDAP reference](../testldap/README.md).
-
 ### `serve` options
 
-Exactly one of `LDAP_URL` and `AUTH_FILE` is required. All gateway settings are
-read from environment variables; explicit flags remain available as overrides.
+The gateway requires an initialized `accounts.db`. Configure `serve` using
+environment variables or explicit flags.
 See the [configuration reference](configuration.md) for every variable, default,
 and corresponding flag, or run `./devbox-kvm serve -help`.
 
@@ -675,20 +701,6 @@ Guest RAM is fixed while running; there is no memory ballooning. Standalone
 `boot` commands are outside both the gateway budget and these managed-worker
 cgroup controls.
 
-For an explicit local-auth development setup:
-
-```bash
-./devbox-kvm auth-user -user developer -out auth.json
-```
-
-This creates a new bcrypt account file and a private
-`auth.json.credentials.json` with a generated password. Supply
-`AUTH_FILE=auth.json` with `LDAP_URL` unset when starting `serve`. Existing
-output files are never overwritten. This mode requires a loopback listener and
-does not provide administrator accounts. Use an already populated image catalog
-or set `BASE_IMAGE=/path/to/prepared.qcow2` with a supported uncompressed default
-template; this mode cannot upload the first image through Admin.
-
 ## State, networking, and shutdown
 
 The gateway requires state directories owned by its host account with no access
@@ -698,6 +710,7 @@ normally mode 0600. Only one gateway may own a state directory at a time.
 | Path under `DATA_ROOT_DIR` | Contents |
 | --- | --- |
 | `manager.lock` | Exclusive manager lock. |
+| `accounts.db` | SQLite accounts, public credentials, enrollment code digests, account events, VM ownership and RDP password verifiers. |
 | `gateway.crt`, `gateway.key` | Persistent self-signed identity and ACME fallback. |
 | `acme/` | ACME account credentials, certificate cache, and renewal state. |
 | `firmware/` | Embedded firmware files extracted for gateway use. |
@@ -775,7 +788,7 @@ Gateway desktop creation automatically builds a per-VM NoCloud seed with a
 salted SHA-512 crypt hash of the guest password supplied in **Create DevBox**.
 On first boot, cloud-init sets that password even if the image already contains
 the requested Linux account. Use an image that supports `users[].hashed_passwd`
-and keep directory usernames distinct from service accounts in the image.
+and keep account names distinct from service accounts in the image.
 
 The seed configures password-protected sudo, locks root,
 disables SSH password login, stops and masks guest XRDP and the serial getty,

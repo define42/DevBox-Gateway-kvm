@@ -22,6 +22,7 @@ try {
     if ($env:RDP_TEST_MODE -notin @('bitmap', 'h264') -or
         $env:RDP_TEST_VM_ID -cnotmatch '^[a-z0-9]{1,64}$' -or
         [string]::IsNullOrEmpty($env:RDP_TEST_USERNAME) -or
+        [string]::IsNullOrEmpty($env:RDP_TEST_PASSKEY) -or
         [string]::IsNullOrEmpty($env:RDP_TEST_PASSWORD)) { throw 'missing_test_configuration' }
     $executable = Join-Path $env:RUNNER_TEMP 'rdp-client.exe'
     if (-not (Test-Path $executable)) { throw 'client_not_built' }
@@ -33,14 +34,9 @@ try {
     $client.Timeout = [TimeSpan]::FromSeconds(15)
     $client.MaxResponseContentBufferSize = 4MB
 
-    $stage = 'http_login'
-    $login = Invoke-TestHTTP $client $origin '/login' $null
-    if ($login.Status -ne 200) { throw 'login_page_unavailable' }
-    $loginCSRF = Get-TestCSRF $login.Body
-    $login = Invoke-TestHTTP $client $origin '/login' @{
-        csrf = $loginCSRF; username = $env:RDP_TEST_USERNAME; password = $env:RDP_TEST_PASSWORD
-    }
-    if ($login.Status -ne 303 -or $login.Location -ne '/') { throw 'login_failed' }
+    $stage = 'fido_login'
+    Invoke-TestPasskeyLogin $client $origin
+    $env:RDP_TEST_PASSKEY = $null
     $dashboard = Invoke-TestHTTP $client $origin '/' $null
     if ($dashboard.Status -ne 200) { throw 'dashboard_unavailable' }
     $csrf = Get-TestCSRF $dashboard.Body
@@ -98,7 +94,7 @@ try {
     # Never print $_: HTTP/COM exceptions may embed credentials or routing data.
     $failureReason = 'operation_failed'
     $allowedReasons = @('invalid_test_origin', 'missing_test_configuration', 'client_not_built',
-        'login_page_unavailable', 'missing_csrf', 'login_failed', 'dashboard_unavailable',
+        'missing_csrf', 'login_failed', 'dashboard_unavailable',
         'diagnostics_unavailable', 'unexpected_diagnostics_scope', 'target_not_ready_or_wrong_mode',
         'download_failed', 'invalid_rdp_profile', 'rdp_endpoint_mismatch', 'unexpected_rdp_profile',
         'client_timeout', 'client_failed', 'expected_active_encoder_not_observed')
@@ -122,6 +118,7 @@ try {
     $env:RDP_SMOKE_PASSWORD = $null
     $env:RDP_TEST_PASSWORD = $null
     $env:RDP_SMOKE_PROFILE = $null
+    $env:RDP_TEST_PASSKEY = $null
     $env:RDP_SMOKE_LOCAL = $null
     if ($null -ne $client -and $null -ne $csrf) {
         # Worker terminal histories arrive with the five-second heartbeat.

@@ -61,35 +61,6 @@ func TestSeedRejectsInvalidOptionsWithoutPublishing(t *testing.T) {
 	}
 }
 
-func TestAuthUserRejectsInvalidInput(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name string
-		args []string
-	}{
-		{name: "missing output"},
-		{name: "unknown flag", args: []string{"-unknown"}},
-		{name: "invalid password", args: []string{"-password-stdin"}},
-		{name: "invalid username", args: []string{"-user", "../invalid"}},
-		{name: "root user", args: []string{"-user", "root"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "auth.json")
-			args := append([]string(nil), test.args...)
-			if test.name != "missing output" {
-				args = append(args, "-out", path)
-			}
-			if err := runAuthUser(args, strings.NewReader("short"), io.Discard); err == nil {
-				t.Fatal("invalid account input accepted")
-			}
-			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("invalid command published authentication file: %v", err)
-			}
-		})
-	}
-}
-
 func TestReadCommandFileLimits(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

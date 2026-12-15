@@ -36,18 +36,14 @@ func runServeWithHostCheck(
 	if err := checkHost(options.manager.CgroupRoot); err != nil {
 		return err
 	}
-	manager, config, ldap := options.manager, options.gateway, options.ldap
-	certificates, authFile := options.certificates, options.authFile
-	if authFile != "" {
-		config.Authenticator, err = gateway.NewStaticAuthenticator(authFile)
-	} else {
-		config.RequiredGroup = ldap.RequiredGroup
-		config.Authenticator, err = gateway.NewLDAPAuthenticator(ldap)
-	}
+	manager, config := options.manager, options.gateway
+	accounts, err := gateway.OpenAccountsContext(ctx, manager.DataDir, false)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: open gateway accounts (run accounts init on first setup): %w", errHostRequirements, err)
 	}
-	if err := serveIdentity(manager.DataDir, &config, certificates); err != nil {
+	defer func() { serveErr = errors.Join(serveErr, accounts.Close()) }()
+	config.Accounts, manager.Accounts = accounts, accounts
+	if err := serveIdentity(manager.DataDir, &config, options.certificates); err != nil {
 		return err
 	}
 	defer config.TLSManager.Close()
@@ -57,6 +53,7 @@ func runServeWithHostCheck(
 	}
 	defer func() { serveErr = errors.Join(serveErr, backend.Close()) }()
 	config.Backend = backend
+	//nolint:contextcheck // Persist RP binding at startup before serving a cancellable request.
 	server, err := gateway.New(config)
 	if err != nil {
 		return err
@@ -70,9 +67,7 @@ func runServeWithHostCheck(
 type serveOptions struct {
 	manager      gateway.ManagerConfig
 	gateway      gateway.Config
-	ldap         gateway.LDAPConfig
 	certificates cert.Options
-	authFile     string
 }
 
 // readServeOptions applies defaults, then environment values, then explicit flags.
@@ -108,13 +103,10 @@ func readServeOptions(args []string, output io.Writer) (serveOptions, error) {
 	if _, err := avc.ResolveQP(options.manager.H264QP); err != nil {
 		return serveOptions{}, fmt.Errorf("H264_QP (-h264-qp): %s: %w", err.Error(), errCommandUsage)
 	}
-	if (options.authFile == "") == (options.ldap.URL == "") {
+	if (options.gateway.AttestationCA == "") != (options.gateway.AllowedAAGUIDs == "") {
 		return serveOptions{}, fmt.Errorf(
-			"choose either LDAP_URL (-ldap-url) or AUTH_FILE (-auth-file): %w", errCommandUsage,
+			"set FIDO_ATTESTATION_CA and FIDO_ALLOWED_AAGUIDS together to restrict key models: %w", errCommandUsage,
 		)
-	}
-	if options.authFile != "" && !loopbackAddress(options.gateway.ListenAddr) {
-		return serveOptions{}, fmt.Errorf("AUTH_FILE (-auth-file) is restricted to a loopback listener: %w", errCommandUsage)
 	}
 	if options.manager.BaseImage != "" {
 		options.gateway.DesktopImage = filepath.Base(options.manager.BaseImage)
@@ -184,17 +176,8 @@ func bindServeFlags(flags *flag.FlagSet, s *config.Settings, options *serveOptio
 	boolFlag(&options.certificates.ACME, "acme", config.ACME_ENABLE)
 	stringFlag(&options.certificates.ACMEEmail, "acme-email", config.ACME_EMAIL)
 	stringFlag(&options.certificates.ACMECA, "acme-ca", config.ACME_CA)
-	stringFlag(&options.authFile, "auth-file", config.AUTH_FILE)
-	stringFlag(&options.ldap.URL, "ldap-url", config.LDAP_URL)
-	stringFlag(&options.ldap.BaseDN, "ldap-base-dn", config.LDAP_BASE_DN)
-	stringFlag(&options.ldap.UserDomain, "ldap-domain", config.LDAP_USER_DOMAIN)
-	stringFlag(&options.ldap.UserFilter, "ldap-filter", config.LDAP_USER_FILTER)
-	stringFlag(&options.ldap.UsernameAttribute, "ldap-username-attribute", config.LDAP_USERNAME_ATTRIBUTE)
-	stringFlag(&options.ldap.RequiredGroup, "ldap-required-group", config.LDAP_REQUIRED_GROUP)
-	stringFlag(&options.ldap.AdminGroup, "ldap-admin-group", config.ADMIN_GROUP)
-	stringFlag(&options.ldap.CAFile, "ldap-ca", config.LDAP_CA_FILE)
-	boolFlag(&options.ldap.AllowInsecure, "ldap-insecure-loopback", config.LDAP_INSECURE_LOOPBACK)
-	durationFlag(&options.ldap.Timeout, "ldap-timeout", config.LDAP_AUTH_TIMEOUT)
+	stringFlag(&options.gateway.AttestationCA, "fido-attestation-ca", config.FIDO_ATTESTATION_CA)
+	stringFlag(&options.gateway.AllowedAAGUIDs, "fido-allowed-aaguids", config.FIDO_ALLOWED_AAGUIDS)
 }
 
 func parseCommand(flags *flag.FlagSet, args []string) error {
@@ -206,16 +189,6 @@ func parseCommand(flags *flag.FlagSet, args []string) error {
 	}
 
 	return nil
-}
-
-func loopbackAddress(address string) bool {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-
-	return host == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 func serveIdentity(state string, c *gateway.Config, options cert.Options) error {

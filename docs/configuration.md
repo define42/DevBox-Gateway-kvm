@@ -3,20 +3,18 @@
 `devbox-kvm serve` reads all gateway settings from environment variables through
 [`internal/config/config.go`](../internal/config/config.go), following the
 [DevBox-Gateway configuration design](https://github.com/define42/DevBox-Gateway/blob/main/internal/config/config.go).
-Set exported variables in your service environment or pass them before the command:
+First [initialize an administrator](gateway.md#accounts-and-security-keys) in
+a fresh state directory. Choose the final DNS hostname before the gateway's
+first startup. This local example uses the default `localhost` hostname.
 
 ```bash
 VM_CGROUP_ROOT=/path/to/delegated-subtree \
-LDAP_URL=ldaps://directory.example.com \
-LDAP_BASE_DN=dc=example,dc=com \
-LDAP_USER_DOMAIN=example.com \
-ADMIN_GROUP=devbox-admins \
 ./devbox-kvm serve
 ```
 
-Exactly one of `LDAP_URL` and `AUTH_FILE` must be set. Authentication, TLS,
-paths, and supported value ranges are validated during startup. See the
-[gateway guide](gateway.md) for LDAP, certificates, VM admission, and storage.
+The gateway requires an initialized `accounts.db` under `DATA_ROOT_DIR`.
+Browser sign-in uses WebAuthn. See the [gateway guide](gateway.md) for
+account management, certificates, VM admission and storage.
 Run as a non-root user and prepare the delegated `VM_CGROUP_ROOT` described
 below before launching this command. Startup checks verify kernel confinement,
 KVM access, and cgroup delegation before initializing gateway TLS or desktop
@@ -196,7 +194,7 @@ address or unsafe override to configure.
 | Environment variable | Default | Flag override | Purpose |
 | --- | --- | --- | --- |
 | `LISTEN_ADDR` | `127.0.0.1:8443` | `-listen` | Shared HTTPS/RDP TCP listener. |
-| `PUBLIC_ADDRESS` | `localhost:8443` | `-public-address` | Hostname and port used by the gateway, its certificate, and downloaded RDP files. |
+| `PUBLIC_ADDRESS` | `localhost:8443` | Permanent DNS hostname and port for WebAuthn, TLS and RDP. Use `localhost` for local access. The database pins the hostname. |
 | `CERT_FILE` | Empty | `-tls-cert` | Optional PEM certificate; supply together with `KEY_FILE`. |
 | `KEY_FILE` | Empty | `-tls-key` | Matching private PEM key. |
 | `ACME_ENABLE` | `false` | `-acme` | Obtain and renew a public certificate with TLS-ALPN-01 on public TCP 443. Excludes supplied PEM files. |
@@ -209,19 +207,16 @@ agreement. See [certificates and ACME](gateway.md#gateway-certificates-and-acme)
 
 ## Authentication and sessions
 
+Each user registers a discoverable passkey with user verification. Set both
+hardware policy options together to restrict acceptable keys. Use the
+manufacturer's device attestation roots and model identifiers as described
+in [restricting authenticator models](gateway.md#restricting-authenticator-models).
+Leave both empty for general WebAuthn support.
+
 | Environment variable | Default | Flag override | Purpose |
 | --- | --- | --- | --- |
-| `AUTH_FILE` | Empty | `-auth-file` | Private bcrypt JSON file for loopback development. Excludes LDAP and grants no admin role. |
-| `LDAP_URL` | Empty | `-ldap-url` | Directory URL, `ldaps://` or `ldap://` (StartTLS). |
-| `LDAP_BASE_DN` | Empty | `-ldap-base-dn` | Required LDAP search base DN. |
-| `LDAP_USER_DOMAIN` | Empty | `-ldap-domain` | Domain appended to the submitted username when binding, without a leading `@`. |
-| `LDAP_USER_FILTER` | Empty | `-ldap-filter` | Search filter. Empty selects `(uid=%s)`, or `(mail=%s)` when a domain is configured. |
-| `LDAP_USERNAME_ATTRIBUTE` | `uid` | `-ldap-username-attribute` | Canonical VM-owner account attribute. |
-| `LDAP_REQUIRED_GROUP` | Empty | `-ldap-required-group` | Optional direct group membership required for login. |
-| `ADMIN_GROUP` | Empty | `-ldap-admin-group` | Optional direct group membership granting the administrator role. |
-| `LDAP_CA_FILE` | Empty | `-ldap-ca` | Private CA PEM file; empty uses system trust. |
-| `LDAP_INSECURE_LOOPBACK` | `false` | `-ldap-insecure-loopback` | Permit plaintext LDAP only with a loopback IP, for testing. |
-| `LDAP_AUTH_TIMEOUT` | `10s` | `-ldap-timeout` | LDAP authentication timeout. |
+| `FIDO_ATTESTATION_CA` | Empty | `-fido-attestation-ca` | PEM file containing trusted authenticator attestation roots. |
+| `FIDO_ALLOWED_AAGUIDS` | Empty | `-fido-allowed-aaguids` | Comma-separated UUIDs of allowed authenticator models. |
 | `SESSION_TTL` | `8h` | `-session-ttl` | Browser session lifetime, from `1m` to `24h`. |
 | `MAX_SESSIONS` | `1024` | `-max-sessions` | Maximum browser sessions, from 1 to 10000. |
 
@@ -248,18 +243,18 @@ default for these settings; it does not disable a limit.
 Source limits use the actual TCP peer, not forwarded HTTP headers. IPv4-mapped
 IPv6 addresses share their IPv4 bucket; IPv6 addresses share a bucket per /64.
 Tune per-source limits for offices behind one NAT or IPv6 prefix, allowing for
-browser parallel connections as well as RDP. The separate password-attempt
-limits still apply. See [connection admission and edge protection](gateway.md#connection-admission-and-edge-protection)
+browser parallel connections as well as RDP. A shared limit on unauthenticated
+WebAuthn starts and RDP password checks also applies. See
+[connection admission and edge protection](gateway.md#connection-admission-and-edge-protection)
 for deployment requirements.
 
 ## Compose and existing deployments
 
 The root [`compose.yaml`](../compose.yaml) passes every setting above to the
 gateway and starts it with `serve`. [`.env.example`](../.env.example) includes
-the deployment defaults and configures the bundled development LDAP directory.
-Its LDAP address, CA path, account attributes, and group settings differ from the native
-executable's empty-directory defaults. File paths in Compose are container paths;
-add corresponding mounts when supplying certificates or an external base image.
+the deployment defaults. File paths in Compose are container paths. Add
+corresponding mounts for supplied certificates, attestation roots and
+external base images.
 Compose also enables `GATEWAY_VM_PROFILING` by default. It passes
 `VM_CGROUP_ROOT` into the container but does not delegate or mount a subtree.
 Include `compose.cgroup.yaml` and complete the
@@ -270,7 +265,7 @@ before starting the gateway.
 `GATEWAY_STORAGE_PATH` are Compose host-deployment controls.
 `GATEWAY_STORAGE_PATH` defaults to `/srv/devbox-storage` and bind-mounts that
 host directory as the container's entire `/var/lib/devbox-kvm` state tree, including
-VM disks, catalog and import data, certificates, ACME state, and metadata. It is
+`accounts.db`, VM disks, catalog and import data, certificates, ACME state and metadata. It is
 not read by the native executable and does not change the native
 `DATA_ROOT_DIR` default. Keep `DATA_ROOT_DIR=/var/lib/devbox-kvm` with the shipped
 Compose mount; an override requires updating the mount target as well.

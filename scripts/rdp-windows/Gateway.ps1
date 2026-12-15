@@ -39,7 +39,7 @@ function Assert-TestProfile([string] $Profile, [Uri] $Origin, [string] $Username
     }
     if ($settings['username'] -cne ('s:' + $Username) -or
         $settings['loadbalanceinfo'] -cnotmatch '^s:[a-f0-9]{64}$' -or
-        $settings['authentication level'] -ne 'i:2' -or
+        $settings['authentication level'] -ne 'i:1' -or
         $settings['enablecredsspsupport'] -ne 'i:1' -or
         $settings['negotiate security layer'] -ne 'i:1' -or
         $settings['autoreconnection enabled'] -ne 'i:0') {
@@ -47,11 +47,44 @@ function Assert-TestProfile([string] $Profile, [Uri] $Origin, [string] $Username
     }
 }
 
-function Invoke-TestHTTP($Client, [Uri] $Origin, [string] $Path, [hashtable] $Form) {
+function Invoke-TestPasskeyLogin($Client, [Uri] $Origin) {
+    $request = Invoke-TestHTTP $Client $Origin '/auth/begin' $null '{"action":"login"}'
+    if ($request.Status -ne 200 -or $request.ContentType -notlike 'application/json*') { throw 'login_failed' }
+    $start = [Diagnostics.ProcessStartInfo]::new('node')
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    [void]$start.Environment.Remove('RDP_TEST_PASSWORD')
+    $start.ArgumentList.Add((Join-Path $PSScriptRoot 'FidoFixture.cjs'))
+    $start.ArgumentList.Add('assert')
+    $browser = [Diagnostics.Process]::Start($start)
+    try {
+        $response = $browser.StandardOutput.ReadToEndAsync()
+        $browser.StandardInput.Write($request.Body)
+        $browser.StandardInput.Close()
+        if (-not $browser.WaitForExit(60000)) {
+            $browser.Kill($true)
+            throw 'login_failed'
+        }
+        if ($browser.ExitCode -ne 0) { throw 'login_failed' }
+        $assertion = $response.GetAwaiter().GetResult()
+    } finally {
+        $browser.Dispose()
+    }
+    $finish = Invoke-TestHTTP $Client $Origin '/auth/finish' $null $assertion
+    if ($finish.Status -ne 200 -or $finish.ContentType -notlike 'application/json*' -or
+        (ConvertFrom-Json $finish.Body).ok -ne $true) { throw 'login_failed' }
+}
+
+function Invoke-TestHTTP($Client, [Uri] $Origin, [string] $Path, [hashtable] $Form, [string] $JSON = '') {
     $request = [System.Net.Http.HttpRequestMessage]::new()
     try {
         $request.RequestUri = [Uri]::new($Origin, $Path)
-        if ($null -ne $Form) {
+        if ($JSON) {
+            $request.Method = [System.Net.Http.HttpMethod]::Post
+            $request.Content = [Net.Http.StringContent]::new($JSON, [Text.Encoding]::UTF8, 'application/json')
+            $request.Headers.Add('Origin', $Origin.GetLeftPart([UriPartial]::Authority))
+        } elseif ($null -ne $Form) {
             $request.Method = [System.Net.Http.HttpMethod]::Post
             $pairs = [System.Collections.Generic.Dictionary[string,string]]::new()
             foreach ($key in $Form.Keys) { $pairs.Add($key, $Form[$key]) }
@@ -90,7 +123,7 @@ function Test-ActiveEncoder($Report, [string] $Mode, [datetime] $Since) {
     # Require a new heartbeat during this run, not a cached successful session.
     return ($performance.state -eq 'live' -and $performance.connections -eq 1 -and
         $performance.encoder -eq $expected -and $performance.framesSent -gt 0 -and
-        [datetime]$performance.sampledAt -ge $Since)
+        ([datetime]$performance.sampledAt).ToUniversalTime() -ge $Since.ToUniversalTime())
 }
 
 function Export-TestEvents([datetime] $Since, [string] $OutputPath) {

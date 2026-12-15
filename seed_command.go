@@ -11,48 +11,11 @@ import (
 
 	"github.com/define42/DevBox-Gateway-kvm/internal/cloudinit"
 	"github.com/define42/DevBox-Gateway-kvm/internal/gateway"
-	"golang.org/x/crypto/bcrypt"
 )
 
 type localCredential struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
-}
-
-func runAuthUser(args []string, input io.Reader, output io.Writer) error {
-	flags := flag.NewFlagSet("auth-user", flag.ContinueOnError)
-	flags.SetOutput(output)
-	username := flags.String("user", "developer", "local development account name")
-	path := flags.String("out", "", "new private bcrypt JSON authentication file")
-	credentials := flags.String("credentials", "", "new private credentials file (default: OUT.credentials.json)")
-	stdin := flags.Bool("password-stdin", false, "read password from standard input instead of generating one")
-	if err := parseCommand(flags, args); err != nil {
-		return err
-	}
-	if *path == "" {
-		return fmt.Errorf("-out is required: %w", errCommandUsage)
-	}
-	if !gateway.ValidDesktopUsername(*username) {
-		return fmt.Errorf("invalid desktop username: %w", gateway.ErrInvalid)
-	}
-	password, err := commandPassword(*stdin, input)
-	if err != nil {
-		return err
-	}
-	bcryptHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	encoded, err := json.MarshalIndent(map[string]string{*username: string(bcryptHash)}, "", "  ")
-	if err != nil {
-		return err
-	}
-	if *credentials == "" {
-		*credentials = *path + ".credentials.json"
-	}
-	credential := localCredential{Username: *username, Password: password}
-
-	return publishWithCredentials(*path, encoded, *credentials, credential, output)
 }
 
 func runSeed(args []string, input io.Reader, output io.Writer) error {

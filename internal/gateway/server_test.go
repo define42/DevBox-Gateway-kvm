@@ -19,7 +19,7 @@ func TestServerRejectsMissingAuthenticationAndUnsafeAddresses(t *testing.T) {
 		name   string
 		change func(*Config)
 	}{
-		{name: "missing auth", change: func(c *Config) { c.Authenticator = nil }},
+		{name: "missing auth", change: func(c *Config) { c.Accounts = nil }},
 		{name: "missing backend", change: func(c *Config) { c.Backend = nil }},
 		{name: "missing certificate", change: func(c *Config) { c.CertFile = "" }},
 		{name: "header injection", change: func(c *Config) { c.PublicAddress = "gateway.test\r\nx:443" }},
@@ -35,16 +35,8 @@ func TestServerRejectsMissingAuthenticationAndUnsafeAddresses(t *testing.T) {
 				PublicAddress: "gateway.test:443",
 				CertFile:      cert,
 				KeyFile:       key,
-				Authenticator: testAuthenticator(
-					func(
-						context.Context,
-						string,
-						string,
-					) (string, error) {
-						return "alice", nil
-					},
-				),
-				Backend: &webBackend{},
+				Accounts:      testServerAccounts(t),
+				Backend:       &webBackend{},
 			}
 			tc.change(&c)
 			if _, err := New(c); !errors.Is(err, ErrInvalid) {
@@ -59,18 +51,10 @@ func TestServerCancellationClosesIncompleteConnections(t *testing.T) {
 	_, _, cert, key := testTLSIdentity(t, "gateway.test")
 	s, err := New(
 		Config{
-			PublicAddress: "gateway.test:443",
-			CertFile:      cert,
-			KeyFile:       key,
-			Authenticator: testAuthenticator(
-				func(
-					context.Context,
-					string,
-					string,
-				) (string, error) {
-					return "alice", nil
-				},
-			),
+			PublicAddress:  "gateway.test:443",
+			CertFile:       cert,
+			KeyFile:        key,
+			Accounts:       testServerAccounts(t),
 			Backend:        &webBackend{},
 			MaxConnections: 2,
 		},
@@ -155,49 +139,6 @@ func TestTokenCanBeConsumedOnlyOnceConcurrently(t *testing.T) {
 	}
 }
 
-func TestLDAPCancellationClosesPendingStartTLS(t *testing.T) {
-	t.Parallel()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	a, err := NewLDAPAuthenticator(LDAPConfig{URL: "ldap://" + ln.Addr().String(), BaseDN: "dc=example"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	result := make(chan error, 1)
-	go func() { _, err := a.Authenticate(ctx, "alice", "not-sent-before-tls"); result <- err }()
-	raw, err := ln.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
-	_ = raw.SetDeadline(time.Now().Add(time.Second))
-	buf := make([]byte, 4096)
-	n, err := raw.Read(buf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n == 0 {
-		t.Fatal("no StartTLS request")
-	}
-	cancel()
-	select {
-	case err := <-result:
-		if err == nil {
-			t.Fatal("LDAP authenticated without StartTLS response")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("LDAP cancellation did not interrupt pending StartTLS")
-	}
-	if _, err := raw.Read(buf); !errors.Is(err, io.EOF) {
-		t.Fatalf("LDAP transport remained open: %v", err)
-	}
-}
-
 func TestRDPGrantReplacementAndBoundedCapacity(t *testing.T) {
 	t.Parallel()
 
@@ -223,7 +164,7 @@ func TestRDPGrantReplacementAndBoundedCapacity(t *testing.T) {
 		t.Fatalf("token capacity is not bounded: %v", err)
 	}
 	ctx, owner, vm, release, ok := s.store.pendingGrant(context.Background(), fresh, "127.0.0.1")
-	if !ok || ctx.Err() != nil || owner != "alice" || vm != "mine" {
+	if !ok || ctx.Err() != nil || owner.owner != "alice" || vm != "mine" {
 		t.Fatal("capacity checks invalidated an existing token")
 	}
 	if !s.store.claimGrant(fresh, "127.0.0.1") {

@@ -46,7 +46,7 @@ func TestWorkerConfinement(t *testing.T) {
 	command := exec.Command(os.Args[0], "-test.run=^TestSandboxHelper$", "--", own, other, secret, control)
 	command.Env = append(os.Environ(),
 		"DEVBOX_SANDBOX_TEST=launch",
-		"LDAP_PASSWORD=must-not-leak", "GORACE=atexit_sleep_ms=0")
+		"TEST_PASSWORD=must-not-leak", "GORACE=atexit_sleep_ms=0")
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("confined child: %v\n%s", err, output)
@@ -81,7 +81,7 @@ func TestSandboxHelper(t *testing.T) {
 		}
 		t.Fatal("exec returned")
 	}
-	if os.Getenv("LDAP_PASSWORD") != "" {
+	if os.Getenv("TEST_PASSWORD") != "" {
 		t.Fatal("gateway secret inherited")
 	}
 	if err := LockRuntime(); err != nil {

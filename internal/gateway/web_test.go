@@ -19,8 +19,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/tredoe/osutil/user/crypt/sha512_crypt"
 )
 
 type testAuthenticator func(context.Context, string, string) (string, error)
@@ -119,18 +117,6 @@ func webFixture(t *testing.T) (*Server, *webBackend, string, browserSession) {
 			SessionTTL:    time.Hour,
 			MaxSessions:   16,
 			Backend:       backend,
-			Authenticator: testAuthenticator(
-				func(
-					_ context.Context,
-					u, p string,
-				) (string, error) {
-					if u == "alice" && p == "test-password" {
-						return "alice", nil
-					}
-
-					return "", ErrAuthentication
-				},
-			),
 		},
 		store:     newSessionStore(),
 		authSlots: make(chan struct{}, 8),
@@ -292,138 +278,73 @@ func TestOriginAndSessionIPCannotBeSpoofed(t *testing.T) {
 	}
 }
 
-func TestLoginAndCreationUseSeparatePasswords(t *testing.T) {
+func TestWebAuthnLoginAndDesktopPassword(t *testing.T) {
 	t.Parallel()
-	s, b, _, _ := webFixture(t)
-	s.config.Authenticator = testAuthenticator(func(_ context.Context, username, password string) (string, error) {
-		if username == "alice.login" && password == "test-password" {
-			return "alice", nil
-		}
-
-		return "", ErrAuthentication
-	})
-	page := webRequest(s, http.MethodGet, "/login", "", nil)
-	var challenge *http.Cookie
-	for _, c := range page.Result().Cookies() {
-		if c.Name == "__Host-devbox-kvm-login" {
-			challenge = c
-		}
+	s, invite := passkeyServer(t)
+	key := passkeyEnrollAdmin(t, s, invite)
+	ceremony, options := passkeyBegin(t, s, "login", "", "", nil)
+	assertion := key.assertion(t, options.PublicKey.Challenge, testRelyingPartyOrigin, verifiedPasskey, 1)
+	_, r := passkeyFinish(t, s, assertion, ceremony)
+	defer r.Body.Close()
+	session := passkeyCookie(t, r, sessionCookie)
+	_, sess, ok := s.store.session(session.Value, "127.0.0.1")
+	if !ok || sess.owner != "alice" || !sess.IsAdmin {
+		t.Fatal("login did not preserve the account identity and role")
 	}
-	if challenge == nil {
-		t.Fatal("no login CSRF cookie")
-	}
-	r := httptest.NewRequest(
-		http.MethodPost,
-		"https://gateway.test/login",
-		strings.NewReader(
-			url.Values{
-				"csrf":     {challenge.Value},
-				"username": {"alice.login"},
-				"password": {"test-password"},
-			}.Encode(),
-		),
-	)
-	r.RemoteAddr = "127.0.0.1:4444"
-	r.Header.Set("Origin", "https://gateway.test")
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.AddCookie(challenge)
-	w := httptest.NewRecorder()
-	s.routes().ServeHTTP(w, r)
-	if w.Code != 303 {
-		t.Fatalf("login failed: %d %s", w.Code, w.Body.String())
-	}
-	var cookie *http.Cookie
-	for _, c := range w.Result().Cookies() {
-		if c.Name == "__Host-devbox-kvm" {
-			cookie = c
-		}
-	}
-	if cookie == nil ||
-		!cookie.Secure ||
-		!cookie.HttpOnly ||
-		cookie.SameSite != http.SameSiteStrictMode ||
-		cookie.Path != "/" {
-		t.Fatalf("insecure cookie: %+v", cookie)
-	}
-	_, sess, ok := s.store.session(cookie.Value, "127.0.0.1")
-	if !ok || sess.owner != "alice" || sess.login != "alice.login" {
-		t.Fatal("authenticated session lost the LDAP login or canonical owner")
-	}
-	rdp := webRequest(s, http.MethodPost, "/vms/mine/rdp", cookie.Value, url.Values{"csrf": {sess.csrf}})
-	if rdp.Code != http.StatusOK || !strings.Contains(rdp.Body.String(), "username:s:alice.login\r\n") {
-		t.Fatal("download did not retain the authenticated LDAP login name")
-	}
-	s.config.Authenticator = testAuthenticator(func(context.Context, string, string) (string, error) {
-		t.Fatal("VM creation sent a password back to the gateway authenticator")
-
-		return "", ErrAuthentication
-	})
-	form := desktopForm(sess.csrf, "new-work", "", "test-password")
-	rejected := webRequest(s, http.MethodPost, "/vms", cookie.Value, form)
-	if rejected.Code != http.StatusBadRequest || b.passwordHash != "" ||
-		!strings.Contains(rejected.Body.String(), "different from your gateway password") {
-		t.Fatal("VM creation did not reject reuse of the login password")
-	}
-
-	form = desktopForm(sess.csrf, "new-work", "", "distinct guest passphrase")
-	form.Set("owner", "bob")
-	created := webRequest(s, http.MethodPost, "/vms", cookie.Value, form)
-	if created.Code != http.StatusSeeOther || b.owner != "alice" ||
-		!strings.HasPrefix(b.passwordHash, "$6$rounds=100000$") ||
-		sha512_crypt.New().Verify(b.passwordHash, []byte("distinct guest passphrase")) != nil ||
-		sha512_crypt.New().Verify(b.passwordHash, []byte("test-password")) == nil {
-		t.Fatalf("incorrect create identity/hash: code=%d owner=%s", created.Code, b.owner)
-	}
-	if strings.Contains(w.Body.String(), "test-password") || r.PostForm.Has("password") || r.Form.Has("password") {
-		t.Fatal("password retained in response or form")
-	}
-}
-
-func TestLoginRejectsCSRFAndEmptyPassword(t *testing.T) {
-	t.Parallel()
-	s, backend, raw, session := webFixture(t)
-	if w := webRequest(
-		s,
-		http.MethodPost,
-		"/login",
-		"",
-		url.Values{
-			"username": {"alice"},
-			"password": {"test-password"},
-		},
-	); w.Code != 403 {
-		t.Fatalf("login CSRF accepted: %d", w.Code)
-	}
-	challenge, err := randomToken()
+	cfg := managerTestConfig(t)
+	cfg.Accounts = s.config.Accounts
+	manager, err := NewManager(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest(
-		http.MethodPost,
-		"https://gateway.test/login",
-		strings.NewReader(
-			url.Values{
-				"csrf":     {challenge},
-				"username": {"alice"},
-				"password": {""},
-			}.Encode(),
-		),
-	)
-	r.RemoteAddr = "127.0.0.1:1"
-	r.Header.Set("Origin", "https://gateway.test")
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.AddCookie(&http.Cookie{
-		Name: loginCookie, Value: challenge, Secure: true,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	t.Cleanup(func() {
+		if err := manager.Close(); err != nil {
+			t.Error(err)
+		}
 	})
-	w := httptest.NewRecorder()
-	s.routes().ServeHTTP(w, r)
-	if w.Code != 401 {
-		t.Fatalf("empty password accepted: %d", w.Code)
+	s.config.Backend = manager
+	const password = "distinct guest passphrase"
+	form := desktopForm(sess.csrf, "new-work", DefaultImageID, password)
+	form.Set("owner", "bob")
+	created := webRequest(s, http.MethodPost, "/vms", session.Value, form)
+	if created.Code != http.StatusSeeOther || strings.Contains(created.Body.String(), password) {
+		t.Fatalf("create returned %d or disclosed the password", created.Code)
 	}
-	_, existing, ok := s.store.session(raw, "127.0.0.1")
-	if len(backend.calls) != 0 || !ok || existing.csrf != session.csrf {
-		t.Fatal("rejected login changed an existing session or called the backend")
+	vms, err := manager.List(t.Context(), "alice")
+	if err != nil || len(vms) != 1 || vms[0].Owner != "alice" {
+		t.Fatalf("expected one VM owned by the authenticated account, got %d, %v", len(vms), err)
+	}
+	credentials := rdpCredentials{Username: sess.owner, Password: password}
+	if err := cfg.Accounts.verifyRDP(t.Context(), sess, vms[0].ID, credentials); err != nil {
+		t.Fatalf("desktop password rejected for RDP: %v", err)
+	}
+	credentials.Password = invite
+	if err := cfg.Accounts.verifyRDP(t.Context(), sess, vms[0].ID, credentials); !errors.Is(err, ErrAuthentication) {
+		t.Fatal("enrollment code accepted as an RDP password")
+	}
+}
+
+func TestWebAuthnLoginRejectsPasswordFallbackAndCrossOrigin(t *testing.T) {
+	t.Parallel()
+	s, _ := passkeyServer(t)
+	form := url.Values{"username": {"alice"}, "password": {"desktop password"}}
+	if w := webRequest(s, http.MethodPost, "/login", "", form); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("legacy login POST returned %d", w.Code)
+	}
+	for _, tc := range []struct{ origin, contentType string }{
+		{"", "application/json"},
+		{"https://other.test", "application/json"},
+		{testRelyingPartyOrigin, "application/x-www-form-urlencoded"},
+	} {
+		r := httptest.NewRequest(http.MethodPost, testRelyingPartyOrigin+"/auth/begin",
+			strings.NewReader(`{"action":"login"}`))
+		r.Header.Set("Content-Type", tc.contentType)
+		r.Header.Set("Origin", tc.origin)
+		w := httptest.NewRecorder()
+		s.routes().ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden || w.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("invalid sign-in request returned %d or granted a challenge", w.Code)
+		}
 	}
 }
 
@@ -468,7 +389,8 @@ func TestDownloadedTokenSingleUseIPBoundAndLogoutRevocable(t *testing.T) {
 	wantSettings := map[string]string{
 		"full address":                     "s:gateway.test:443",
 		"username":                         "s:alice",
-		"authentication level":             "i:2",
+		"authentication level":             "i:1",
+		"redirectclipboard":                "i:0",
 		"enablecredsspsupport":             "i:1",
 		"negotiate security layer":         "i:1",
 		"prompt for credentials":           "i:1",
@@ -485,8 +407,8 @@ func TestDownloadedTokenSingleUseIPBoundAndLogoutRevocable(t *testing.T) {
 	if _, _, _, _, ok := s.store.pendingGrant(context.Background(), token, "127.0.0.2"); ok {
 		t.Fatal("different IP consumed token")
 	}
-	ctx, owner, vm, release, ok := s.store.pendingGrant(context.Background(), token, "127.0.0.1")
-	if !ok || owner != "alice" || vm != "mine" {
+	ctx, granted, vm, release, ok := s.store.pendingGrant(context.Background(), token, "127.0.0.1")
+	if !ok || granted.owner != "alice" || vm != "mine" {
 		t.Fatal("valid grant rejected")
 	}
 	defer release()

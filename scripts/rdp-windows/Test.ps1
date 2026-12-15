@@ -56,7 +56,7 @@ $profile = @"
 full address:s:gateway.test:8443
 username:s:testuser
 loadbalanceinfo:s:$token
-authentication level:i:2
+authentication level:i:1
 enablecredsspsupport:i:1
 negotiate security layer:i:1
 autoreconnection enabled:i:0
@@ -67,7 +67,8 @@ foreach ($change in @(
     @{ From = 'gateway.test:8443'; To = 'gateway.test:443' },
     @{ From = 'username:s:testuser'; To = 'username:s:another' },
     @{ From = ('loadbalanceinfo:s:' + $token); To = 'loadbalanceinfo:s:bad' },
-    @{ From = 'authentication level:i:2'; To = 'authentication level:i:0' },
+    @{ From = 'authentication level:i:1'; To = 'authentication level:i:0' },
+    @{ From = 'authentication level:i:1'; To = 'authentication level:i:2' },
     @{ From = 'enablecredsspsupport:i:1'; To = 'enablecredsspsupport:i:0' },
     @{ From = 'negotiate security layer:i:1'; To = 'negotiate security layer:i:0' },
     @{ From = 'autoreconnection enabled:i:0'; To = 'autoreconnection enabled:i:1' }
@@ -218,11 +219,15 @@ public sealed class RDPSmokeTestHandler : HttpMessageHandler {
 $handler = [RDPSmokeTestHandler]::new()
 $client = [System.Net.Http.HttpClient]::new($handler)
 try {
-    $reply = Invoke-TestHTTP $client $origin '/login' @{ username = 'test'; password = 'a&b+c= d' }
+    $reply = Invoke-TestHTTP $client $origin '/logout' @{ csrf = 'a&b+c= d' }
     Assert-True ($reply.Status -eq 303 -and $reply.Location -eq '/') 'redirect returned explicitly'
     Assert-True ($handler.Method -eq 'POST' -and $handler.Origin -eq 'https://gateway.test:8443') 'POST origin'
-    Assert-True ($handler.Body.Contains('password=a%26b%2Bc%3D+d')) 'encoded password'
+    Assert-True ($handler.Body.Contains('csrf=a%26b%2Bc%3D+d')) 'encoded CSRF token'
     $handler.Status = 200
+    $handler.ResponseBody = '{"ok":true}'
+    $reply = Invoke-TestHTTP $client $origin '/auth/begin' $null '{"action":"login"}'
+    Assert-True ($handler.Method -eq 'POST' -and $handler.Body -ceq '{"action":"login"}' -and
+        $handler.Origin -eq 'https://gateway.test:8443') 'WebAuthn JSON request'
     $handler.ResponseBody = '{"scope":"current-user","vms":[{"id":"testvm"}]}'
     $result = Get-TestReport $client $origin 'testvm'
     Assert-True ($handler.Method -eq 'GET' -and $handler.Body -eq '' -and $result.vms.Count -eq 1) 'owner report'

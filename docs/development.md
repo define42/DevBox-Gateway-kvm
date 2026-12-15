@@ -54,7 +54,7 @@ builds the CLI; there is no separate
 | [`main.go`](../main.go), [`gateway_command.go`](../gateway_command.go), [`seed_command.go`](../seed_command.go) | `boot`, `probe`, `serve`, and `seed` command entry points |
 | [`kvm`](../kvm) | Public Go wrappers for Linux KVM ioctls |
 | [`pkg/h264`](../pkg/h264), [`pkg/h264/api`](../pkg/h264/api) | Public bundled Go H.264 codec used by all gateway builds and decoder tests |
-| [`internal/gateway`](../internal/gateway) | HTTPS UI, LDAP authentication, image catalog, VM lifecycle, and token-routed RDP |
+| [`internal/gateway`](../internal/gateway) | HTTPS UI, WebAuthn, SQLite accounts, image catalog, VM lifecycle and token-routed RDP |
 | [`internal/config`](../internal/config), [`internal/flag`](../internal/flag) | Environment-backed gateway settings and VM CLI options |
 | [`internal/vmm`](../internal/vmm) | VM configuration, boot orchestration, and shutdown |
 | [`internal/machine`](../internal/machine), [`internal/guestmem`](../internal/guestmem) | KVM machine setup, loaders, platform memory layout, and guest memory validation |
@@ -62,7 +62,7 @@ builds the CLI; there is no separate
 | [`internal/rdp`](../internal/rdp), [`internal/audio`](../internal/audio) | RDP protocol, graphics encoding, and audio delivery |
 | [`internal/disk`](../internal/disk), [`internal/cloudinit`](../internal/cloudinit) | Disk access and NoCloud seed creation and validation |
 | [`internal/usernet`](../internal/usernet), [`internal/tap`](../internal/tap) | Built-in guest networking and host-managed TAP access |
-| [`scripts`](../scripts), [`tools`](../tools), [`testldap`](../testldap) | Guest helpers, developer tools, and the local test directory service |
+| [`scripts`](../scripts), [`tools`](../tools) | Guest helpers and developer tools |
 
 Application packages under `internal/` are implementation details, and Go prevents
 other modules from importing them. The former public `vmm` and `machine` packages
@@ -112,7 +112,9 @@ For dashboard changes, use the same JavaScript checks as the Node.js 22 CI job:
 
 ```bash
 node --check internal/gateway/dashboard.js
-node --test internal/gateway/dashboard.test.cjs
+node --check internal/gateway/admin.js
+node --check internal/gateway/static/passkeys.js
+node --test internal/gateway/*.test.cjs
 ```
 
 ## Full suite and CI
@@ -241,8 +243,8 @@ against the module. Other integration-tagged tests below remain opt-in.
 
 ## Optional integration checks
 
-Use the check that matches the change. These commands can launch guests or a
-local LDAP service, and some need several GiB of free RAM.
+Use the check that matches the change. Some commands launch guests and
+need several GiB of free RAM.
 
 ### RDP graphics ACK validation
 
@@ -336,17 +338,15 @@ go test -tags integration ./internal/gateway \
   -run '^TestImageCatalogNormalizes(CompressedQCOW2|QCOW2Layouts)$' -count=1 -v
 ```
 
-### LDAP
+### Account storage and WebAuthn
 
 ```bash
-make gateway-ldap-test
-make ldap-stop
+go test -count=1 -run '^Test(AccountStore|WebAuthn)' ./internal/gateway
 ```
 
-The first target starts the bundled directory with Docker Compose and verifies
-authentication and role membership over LDAPS. It requires Docker Compose and
-OpenSSL. See the [LDAP guide](../testldap/README.md) for its public demo accounts,
-certificate setup, and `DEVBOX_KVM_TEST_LDAP_URL` / `DEVBOX_KVM_TEST_LDAP_CA` overrides.
+These tests use temporary SQLite databases and signed test credentials.
+Also check the [enrollment and recovery flow](gateway.md#accounts-and-security-keys)
+with your intended browser and authenticator before deploying a hardware policy.
 
 ### Guest lifecycle and desktops
 

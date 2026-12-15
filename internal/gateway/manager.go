@@ -34,6 +34,7 @@ const defaultMaxCreations = 2
 // StartTimeout bounds readiness checks. StopTimeout is the guest's graceful
 // shutdown allowance; it does not include all escalation and host-cleanup waits.
 type ManagerConfig struct {
+	Accounts                                   *Accounts
 	DataDir, BaseImage                         string
 	H264QP                                     *int // Nil selects QP 20; explicit 0 is valid.
 	RDPBitmapOnly                              bool // Opt out of H.264 graphics; preserve TLS, input, audio and resizing.
@@ -144,24 +145,9 @@ func NewManager(config ManagerConfig) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("locate current executable: %w", err)
 	}
-	if err := os.MkdirAll(config.DataDir, 0o700); err != nil {
-		return nil, err
-	}
-	info, err := os.Lstat(config.DataDir)
+	lock, err := LockStateDirectory(config.DataDir, true)
 	if err != nil {
 		return nil, err
-	}
-	if !info.IsDir() || !privateOwned(info) {
-		return nil, fmt.Errorf("state directory must be a private directory (0700): %w", ErrInvalid)
-	}
-	lock, err := openPrivateFile(filepath.Join(config.DataDir, "manager.lock"), os.O_CREATE|os.O_RDWR)
-	if err != nil {
-		return nil, err
-	}
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		_ = lock.Close()
-
-		return nil, fmt.Errorf("state directory is already in use: %w", err)
 	}
 	if err := prepareManagerFirmware(config.DataDir); err != nil {
 		return nil, errors.Join(err, releaseManagerLock(lock))
@@ -193,6 +179,34 @@ func NewManager(config ManagerConfig) (*Manager, error) {
 	}
 
 	return m, nil
+}
+
+// LockStateDirectory serializes offline account administration with a running manager.
+// The caller must close the returned file to release the exclusive lock.
+func LockStateDirectory(dataDir string, create bool) (*os.File, error) {
+	if create {
+		if err := os.MkdirAll(dataDir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	info, err := os.Lstat(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || !privateOwned(info) {
+		return nil, fmt.Errorf("state directory must be a private directory (0700): %w", ErrInvalid)
+	}
+	lock, err := openPrivateFile(filepath.Join(dataDir, "manager.lock"), os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = lock.Close()
+
+		return nil, fmt.Errorf("state directory is already in use: %w", err)
+	}
+
+	return lock, nil
 }
 
 func normalizeManagerConfig(c *ManagerConfig) error {
@@ -310,17 +324,15 @@ func (m *Manager) load() error {
 	}
 	names := make(map[string]bool)
 	for _, entry := range entries {
-		if id, deleting := strings.CutPrefix(entry.Name(), ".deleting-"); deleting && validID(id) {
-			if err := m.cleanupDeletedVM(filepath.Join(root, entry.Name())); err != nil {
-				log.Printf("gateway VM deletion cleanup pending: vm=%q: %v", id, err)
-			}
-
-			continue
+		id, deleting := strings.CutPrefix(entry.Name(), ".deleting-")
+		if !deleting {
+			id, _ = strings.CutPrefix(entry.Name(), ".creating-")
 		}
-		if id, creating := strings.CutPrefix(entry.Name(), ".creating-"); creating && validID(id) {
-			// The exclusive manager lock means these are interrupted creations.
-			if err := m.vmFiles().RemoveAll(filepath.Join(root, entry.Name())); err != nil {
-				log.Printf("gateway VM creation cleanup pending: vm=%q: %v", id, err)
+		if id != entry.Name() && validID(id) {
+			// Exclusive access makes it safe to finish interrupted creation
+			// or deletion. Never discard a binding for a live directory.
+			if err := m.cleanupStagedVM(filepath.Join(root, entry.Name()), id); err != nil {
+				log.Printf("gateway VM cleanup pending: vm=%q: %v", id, err)
 			}
 
 			continue
@@ -341,6 +353,11 @@ func (m *Manager) load() error {
 		}
 		if record.ID != entry.Name() || !validOwner(record.Owner) || !validVMName(record.Name) || record.CreatedAt.IsZero() {
 			return fmt.Errorf("invalid saved VM metadata: %w", ErrInvalid)
+		}
+		if m.config.Accounts != nil {
+			if err := m.config.Accounts.checkVM(m.ctx, record); err != nil {
+				return fmt.Errorf("check desktop account: %w", err)
+			}
 		}
 		if record.ImageID == "" {
 			record.ImageID, record.ImageName = DefaultImageID, m.images[DefaultImageID].Name
@@ -466,6 +483,13 @@ func (m *Manager) CreateWithImage(ctx context.Context, owner, name, passwordHash
 func (m *Manager) CreateWithProgress(
 	ctx context.Context, owner, name, passwordHash, imageID string, report func(CreateProgress),
 ) (VM, error) {
+	return m.createWithAccess(ctx, owner, name, passwordHash, imageID, report, vmAccess{})
+}
+
+// Bind the immutable local account before publishing any account-managed VM.
+func (m *Manager) createWithAccess(ctx context.Context, owner, name, passwordHash, imageID string,
+	report func(CreateProgress), access vmAccess,
+) (VM, error) {
 	ctx, finish, err := m.operation(ctx)
 	if err != nil {
 		return VM{}, err
@@ -502,7 +526,7 @@ func (m *Manager) CreateWithProgress(
 	if err := m.reserveVM(v); err != nil {
 		return VM{}, err
 	}
-	err = m.prepareWithSlot(ctx, v.record, passwordHash, imageFile, report)
+	err = m.prepareWithSlot(ctx, v.record, passwordHash, imageFile, report, access)
 	if err != nil && !errors.Is(err, errVMPublished) {
 		m.mu.Lock()
 		delete(m.vms, v.record.ID)
@@ -524,6 +548,7 @@ func (m *Manager) CreateWithProgress(
 // prepareWithSlot queues provisioning without holding a catalog or readable state lock.
 func (m *Manager) prepareWithSlot(
 	ctx context.Context, record VM, passwordHash string, imageFile *os.File, report func(CreateProgress),
+	access vmAccess,
 ) error {
 	select {
 	case m.creations <- struct{}{}:
@@ -532,7 +557,7 @@ func (m *Manager) prepareWithSlot(
 		return ctx.Err()
 	}
 
-	return m.prepareOpenImageWithProgress(ctx, record, passwordHash, imageFile, report)
+	return m.prepareOpenImageWithProgress(ctx, record, passwordHash, imageFile, report, access)
 }
 
 func (m *Manager) reserveVM(v *managedVM) error {

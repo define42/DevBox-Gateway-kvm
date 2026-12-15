@@ -1,11 +1,11 @@
 package gateway
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
 	"net/http"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -22,38 +22,33 @@ func takeFormSecret(r *http.Request, name string) string {
 	return values[0]
 }
 
+// The guest uses libxcrypt (512 bytes including NUL). RDP Unicode passwords
+// allow 512 bytes including a two-byte terminator.
+func validDesktopPassword(password string) bool {
+	return len(password) <= 511 && utf8.ValidString(password) && utf8.RuneCountInString(password) >= 12 &&
+		len(utf16.Encode([]rune(password))) <= 255 && strings.TrimSpace(password) != "" &&
+		strings.IndexFunc(password, unicode.IsControl) < 0
+}
+
 func (s *Server) creationPasswordHash(
 	w http.ResponseWriter, r *http.Request, key [sha256.Size]byte, sess browserSession, password, confirm string,
-) (string, bool) {
-	// Leave room for the terminating NUL in libxcrypt's 512-byte passphrase buffer.
-	if len(password) > 511 || !utf8.ValidString(password) || utf8.RuneCountInString(password) < 12 ||
-		strings.TrimSpace(password) == "" || strings.IndexFunc(password, unicode.IsControl) >= 0 {
-		http.Error(w, "Use at least 12 characters and at most 511 UTF-8 bytes for the DevBox password. "+
-			"Avoid blank passwords and control characters.", http.StatusBadRequest)
+) (string, vmAccess, bool) {
+	var access vmAccess
+	if !validDesktopPassword(password) {
+		http.Error(w, "Choose a DevBox password with at least 12 characters, at most 255 UTF-16 units "+
+			"and 511 UTF-8 bytes. Avoid blank passwords and control characters.", http.StatusBadRequest)
 
-		return "", false
+		return "", access, false
 	}
 	if password != confirm {
 		http.Error(w, "DevBox passwords must match.", http.StatusBadRequest)
 
-		return "", false
-	}
-	cookie, err := r.Cookie(sessionCookie)
-	if err != nil {
-		http.Error(w, "Please sign in again.", http.StatusUnauthorized)
-
-		return "", false
+		return "", access, false
 	}
 	if !s.store.allowGuestPasswordCheck(key) {
-		http.Error(w, "Too many password checks. Please wait a minute and try again.", http.StatusTooManyRequests)
+		http.Error(w, "Too many requests. Please wait a minute and try again.", http.StatusTooManyRequests)
 
-		return "", false
-	}
-	tag := loginPasswordTag(cookie.Value, password)
-	if hmac.Equal(tag[:], sess.loginPasswordTag[:]) {
-		http.Error(w, "Choose a DevBox password different from your gateway password.", http.StatusBadRequest)
-
-		return "", false
+		return "", access, false
 	}
 	select {
 	case s.authSlots <- struct{}{}:
@@ -61,14 +56,18 @@ func (s *Server) creationPasswordHash(
 	default:
 		http.Error(w, "Password processing is busy. Please try again shortly.", http.StatusServiceUnavailable)
 
-		return "", false
+		return "", access, false
 	}
 	hash, err := GuestPasswordHash(password)
+	if err == nil && r.Context().Err() == nil && s.config.Accounts != nil {
+		access.subject, access.version = sess.subject, sess.version
+		access.hash, err = rdpPasswordHash(password)
+	}
 	if err != nil || r.Context().Err() != nil {
 		http.Error(w, "Cannot set the DevBox password. Please try again.", http.StatusServiceUnavailable)
 
-		return "", false
+		return "", vmAccess{}, false
 	}
 
-	return hash, true
+	return hash, access, true
 }

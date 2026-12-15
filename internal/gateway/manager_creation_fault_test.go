@@ -166,6 +166,7 @@ func TestManagerInterruptedCreationCleanupFailure(t *testing.T) {
 	loader := &Manager{
 		config: m.config, vms: make(map[string]*managedVM), images: m.images,
 		vmFS: vmFaultFilesystem{
+			syncDirectory: syncImageDirectory,
 			removeAll: func(path string) error {
 				if path != staging {
 					t.Fatalf("unexpected removal: %s", path)

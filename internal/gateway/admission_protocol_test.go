@@ -2,9 +2,9 @@ package gateway
 
 import (
 	"bufio"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +19,7 @@ type admissionHTTPResult struct {
 	StatusCode int
 	Close      bool
 	cookies    []*http.Cookie
+	body       []byte
 }
 
 func (r admissionHTTPResult) Cookies() []*http.Cookie {
@@ -31,16 +32,12 @@ func newAdmissionProtocolServer(t *testing.T, configure func(*Config)) (*Server,
 	config := Config{
 		ListenAddr: "127.0.0.1:0", PublicAddress: "gateway.test:443",
 		CertFile: certFile, KeyFile: keyFile, Backend: &webBackend{},
-		Authenticator: testAuthenticator(func(_ context.Context, username, password string) (string, error) {
-			if username == "alice" && password == "test-password" {
-				return "alice", nil
-			}
-
-			return "", ErrAuthentication
-		}),
 	}
 	if configure != nil {
 		configure(&config)
+	}
+	if config.Accounts == nil {
+		config.Accounts = testServerAccounts(t)
 	}
 	server, err := New(config)
 	if err != nil {
@@ -79,7 +76,8 @@ func admissionHTTPResponse(t *testing.T, connection net.Conn, request string) ad
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
 		_ = response.Body.Close()
 		t.Fatal(err)
 	}
@@ -91,6 +89,7 @@ func admissionHTTPResponse(t *testing.T, connection net.Conn, request string) ad
 		StatusCode: response.StatusCode,
 		Close:      response.Close,
 		cookies:    response.Cookies(),
+		body:       body,
 	}
 }
 
@@ -197,9 +196,9 @@ func TestAdmissionHTTPSPromotesCookieBeforeReadingForm(t *testing.T) {
 	if !ok {
 		t.Fatal("missing test session")
 	}
-	body := desktopForm(sessionData.csrf, "work", "", "desktop passphrase").Encode()
+	body := url.Values{"csrf": {sessionData.csrf}}.Encode()
 	connection := dialAdmissionHTTPS(t, address, config)
-	headers := fmt.Sprintf("POST /vms HTTP/1.1\r\nHost: gateway.test\r\nOrigin: https://gateway.test\r\n"+
+	headers := fmt.Sprintf("POST /logout HTTP/1.1\r\nHost: gateway.test\r\nOrigin: https://gateway.test\r\n"+
 		"Cookie: %s=%s\r\nContent-Type: application/x-www-form-urlencoded\r\n"+
 		"Content-Length: %d\r\nExpect: 100-continue\r\n\r\n", sessionCookie, session, len(body))
 	if response := admissionHTTPResponse(t, connection, headers); response.StatusCode != http.StatusContinue {
@@ -211,39 +210,58 @@ func TestAdmissionHTTPSPromotesCookieBeforeReadingForm(t *testing.T) {
 	}
 }
 
+func admissionAuthRequest(path, cookie string, body []byte) string {
+	if cookie != "" {
+		cookie = fmt.Sprintf("Cookie: %s=%s\r\n", ceremonyCookie, cookie)
+	}
+
+	return fmt.Sprintf("POST /auth/%s HTTP/1.1\r\nHost: gateway.test\r\nOrigin: https://gateway.test\r\n"+
+		"%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", path, cookie, len(body), body)
+}
+
 func TestAdmissionHTTPSLoginRequiresValidCredentials(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name     string
-		password string
-		status   int
+		name   string
+		status int
 	}{
-		{name: "valid credentials", password: "test-password", status: http.StatusSeeOther},
-		{name: "invalid credentials", password: "wrong-password", status: http.StatusUnauthorized},
+		{name: "valid signature", status: http.StatusOK},
+		{name: "invalid signature", status: http.StatusUnauthorized},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			server, address, config := newAdmissionProtocolServer(t, nil)
+			s, invite := passkeyServer(t)
+			key := passkeyEnrollAdmin(t, s, invite)
+			server, address, config := newAdmissionProtocolServer(t, func(config *Config) {
+				config.Accounts = s.config.Accounts
+			})
 			connection := dialAdmissionHTTPS(t, address, config)
-			response := admissionHTTPResponse(t, connection,
-				"GET /login HTTP/1.1\r\nHost: gateway.test\r\n\r\n")
-			csrf := ""
-			for _, cookie := range response.Cookies() {
-				if cookie.Name == loginCookie {
-					csrf = cookie.Value
+			begin := passkeyJSON(t, webAuthnRequest{Action: "login"})
+			response := admissionHTTPResponse(t, connection, admissionAuthRequest("begin", "", begin))
+			var options passkeyOptions
+			if response.StatusCode != http.StatusOK || json.Unmarshal(response.body, &options) != nil ||
+				options.PublicKey.Challenge == "" {
+				t.Fatalf("no login challenge, HTTP %d", response.StatusCode)
+			}
+			var cookie string
+			for _, c := range response.Cookies() {
+				if c.Name == ceremonyCookie {
+					cookie = c.Value
 				}
 			}
-			if csrf == "" {
-				t.Fatal("missing login CSRF cookie")
+			if cookie == "" {
+				t.Fatal("no challenge cookie")
 			}
-			body := url.Values{"csrf": {csrf}, "username": {"alice"}, "password": {test.password}}.Encode()
-			request := fmt.Sprintf("POST /login HTTP/1.1\r\nHost: gateway.test\r\nOrigin: https://gateway.test\r\n"+
-				"Cookie: %s=%s\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
-				loginCookie, csrf, len(body), body)
-			if response := admissionHTTPResponse(t, connection, request); response.StatusCode != test.status {
+			assertAdmissionProtocolCounts(t, server, 1, 0)
+			if test.status == http.StatusUnauthorized {
+				key.private = makePasskey(t).private
+			}
+			body := key.assertion(t, options.PublicKey.Challenge, testRelyingPartyOrigin, verifiedPasskey, 1)
+			response = admissionHTTPResponse(t, connection, admissionAuthRequest("finish", cookie, body))
+			if response.StatusCode != test.status {
 				t.Fatalf("login status = %d, want %d", response.StatusCode, test.status)
 			}
-			if test.status == http.StatusSeeOther {
+			if test.status == http.StatusOK {
 				assertAdmissionProtocolCounts(t, server, 0, 1)
 			} else {
 				assertAdmissionProtocolCounts(t, server, 1, 0)
@@ -318,40 +336,35 @@ func TestAdmissionRDPRequiresCredentialsNotOnlyRoutingToken(t *testing.T) {
 
 func TestAdmissionTimeoutCancelsHTTPAuthentication(t *testing.T) {
 	t.Parallel()
-	started := make(chan struct{})
-	canceled := make(chan struct{})
-	_, address, config := newAdmissionProtocolServer(t, func(config *Config) {
+	s, invite := passkeyServer(t)
+	server, address, config := newAdmissionProtocolServer(t, func(config *Config) {
 		config.HandshakeTimeout = time.Second
-		config.Authenticator = testAuthenticator(func(ctx context.Context, _, _ string) (string, error) {
-			close(started)
-			<-ctx.Done()
-			close(canceled)
-
-			return "", ctx.Err()
-		})
+		config.Accounts = s.config.Accounts
 	})
-	csrf, err := randomToken()
+	// Hold the only SQLite connection until after the request deadline.
+	// An enrollment lookup must leave the wait queue when its context expires.
+	db := server.config.Accounts.db
+	held, err := db.Conn(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := url.Values{"csrf": {csrf}, "username": {"alice"}, "password": {"test-password"}}.Encode()
+	defer held.Close()
+	before := db.Stats()
+	body := passkeyJSON(t, webAuthnRequest{Action: "enroll", Code: invite})
 	connection := dialAdmissionHTTPS(t, address, config)
-	request := fmt.Sprintf("POST /login HTTP/1.1\r\nHost: gateway.test\r\nOrigin: https://gateway.test\r\n"+
-		"Cookie: %s=%s\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
-		loginCookie, csrf, len(body), body)
-	if _, err := io.WriteString(connection, request); err != nil {
+	if _, err := io.WriteString(connection, admissionAuthRequest("begin", "", body)); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+		if db.Stats().WaitDuration > before.WaitDuration {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if db.Stats().WaitCount == before.WaitCount {
 		t.Fatal("HTTP authentication did not start")
 	}
-	select {
-	case <-canceled:
-	case <-time.After(2 * time.Second):
-		t.Fatal("absolute authentication deadline did not cancel credential verification")
-	}
+	t.Fatal("absolute authentication deadline did not cancel credential verification")
 }
 
 func TestAdmissionHTTPSClosesConnectionAfterSessionRevocation(t *testing.T) {

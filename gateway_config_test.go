@@ -30,7 +30,7 @@ func clearServeEnvironment(t *testing.T) {
 //nolint:paralleltest // clearServeEnvironment changes the process environment.
 func TestServeDefaultWorkerConfiguration(t *testing.T) {
 	clearServeEnvironment(t)
-	options, err := readServeOptions([]string{"-auth-file=local.json"}, io.Discard)
+	options, err := readServeOptions(nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestServeDefaultWorkerConfiguration(t *testing.T) {
 //nolint:paralleltest // clearServeEnvironment changes the process environment.
 func TestServeDefaultVMDiskSize(t *testing.T) {
 	clearServeEnvironment(t)
-	options, err := readServeOptions([]string{"-auth-file=local.json"}, io.Discard)
+	options, err := readServeOptions(nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,11 +78,8 @@ func TestServeEnvironmentConfiguration(t *testing.T) {
 		"MAX_HANDSHAKES": "48", "MAX_CONNECTIONS_PER_IP": "24", "MAX_HANDSHAKES_PER_IP": "6",
 		"CONNECTION_RATE_LIMIT": "100", "CONNECTION_RATE_LIMIT_PER_IP": "12", "HANDSHAKE_TIMEOUT": "15s",
 		"PUBLIC_ADDRESS": "desktop.example.com:443", "CERT_FILE": "/tls/cert.pem", "KEY_FILE": "/tls/key.pem",
-		"ACME_ENABLE": "false", "ACME_EMAIL": "admin@example.com", "ACME_CA": "staging", "AUTH_FILE": "",
-		"LDAP_URL": "ldaps://ldap.example.com:636", "LDAP_BASE_DN": "dc=example,dc=com",
-		"LDAP_USER_DOMAIN": "example.com", "LDAP_USER_FILTER": "(mail=%s)", "LDAP_USERNAME_ATTRIBUTE": "mail",
-		"LDAP_REQUIRED_GROUP": "developers", "ADMIN_GROUP": "admins", "LDAP_CA_FILE": "/tls/ldap.pem",
-		"LDAP_INSECURE_LOOPBACK": "false", "LDAP_AUTH_TIMEOUT": "20s",
+		"ACME_ENABLE": "false", "ACME_EMAIL": "admin@example.com", "ACME_CA": "staging",
+		"FIDO_ATTESTATION_CA": "/tls/fido-roots.pem", "FIDO_ALLOWED_AAGUIDS": "11111111-2222-3333-4444-555555555555",
 	} {
 		t.Setenv(key, value)
 	}
@@ -102,6 +99,7 @@ func TestServeEnvironmentConfiguration(t *testing.T) {
 			StartTimeout: 50 * time.Second, StopTimeout: 25 * time.Second,
 		},
 		gateway: gateway.Config{
+			AttestationCA: "/tls/fido-roots.pem", AllowedAAGUIDs: "11111111-2222-3333-4444-555555555555",
 			ListenAddr: "0.0.0.0:9443", PublicAddress: "desktop.example.com:443",
 			CertFile: "/tls/cert.pem", KeyFile: "/tls/key.pem", DesktopImage: "desktop.qcow2",
 			DesktopCPUs: 6, DesktopMemoryMiB: 8192, MaxImageUploadBytes: 40 << 30,
@@ -109,11 +107,6 @@ func TestServeEnvironmentConfiguration(t *testing.T) {
 			UploadTimeout:   45 * time.Minute, SessionTTL: 4 * time.Hour, MaxSessions: 250, MaxConnections: 64,
 			MaxHandshakes: 48, MaxConnectionsPerIP: 24, MaxHandshakesPerIP: 6,
 			ConnectionRateLimit: 100, ConnectionRateLimitPerIP: 12, HandshakeTimeout: 15 * time.Second,
-		},
-		ldap: gateway.LDAPConfig{
-			URL: "ldaps://ldap.example.com:636", BaseDN: "dc=example,dc=com", UserDomain: "example.com",
-			UserFilter: "(mail=%s)", UsernameAttribute: "mail", RequiredGroup: "developers", AdminGroup: "admins",
-			CAFile: "/tls/ldap.pem", Timeout: 20 * time.Second,
 		},
 		certificates: cert.Options{ACMEEmail: "admin@example.com", ACMECA: "staging"},
 	}
@@ -125,9 +118,6 @@ func TestServeEnvironmentConfiguration(t *testing.T) {
 //nolint:paralleltest // clearServeEnvironment changes the process environment.
 func TestServeEnvironmentEnablesBooleanSettings(t *testing.T) {
 	clearServeEnvironment(t)
-	t.Setenv("LDAP_URL", "ldap://127.0.0.1:1389")
-	t.Setenv("LDAP_BASE_DN", "dc=example,dc=com")
-	t.Setenv("LDAP_INSECURE_LOOPBACK", "true")
 	t.Setenv("ACME_ENABLE", "true")
 	t.Setenv("GATEWAY_RDP_BITMAP_ONLY", "true")
 	t.Setenv("GATEWAY_VM_PROFILING", "true")
@@ -135,7 +125,7 @@ func TestServeEnvironmentEnablesBooleanSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !options.ldap.AllowInsecure || !options.certificates.ACME || !options.manager.RDPBitmapOnly ||
+	if !options.certificates.ACME || !options.manager.RDPBitmapOnly ||
 		!options.manager.VMProfiling {
 		t.Fatalf("boolean environment settings not applied: %#v", options)
 	}
@@ -145,11 +135,11 @@ func TestServeEnvironmentEnablesBooleanSettings(t *testing.T) {
 func TestServeFlagsOverrideEnvironment(t *testing.T) {
 	clearServeEnvironment(t)
 	for key, value := range map[string]string{
-		"LDAP_URL": "ldaps://directory.example.com", "AUTH_FILE": "",
+		"FIDO_ATTESTATION_CA": "/tls/fido-roots.pem", "FIDO_ALLOWED_AAGUIDS": "11111111-2222-3333-4444-555555555555",
 		"VM_VCPU_COUNT": "8", "VM_MEMORY_BUDGET_MIB": "32768", "ACME_ENABLE": "true",
 		"VM_DISK_MAX_SIZE":       "malformed",
 		"VM_MEMORY_OVERHEAD_MIB": "1024", "VM_CGROUP_ROOT": "/delegated/env-workers",
-		"IMAGE_UPLOAD_MAX_BYTES": "42949672960", "IMAGE_UPLOAD_TIMEOUT": "45m", "ADMIN_GROUP": "admins",
+		"IMAGE_UPLOAD_MAX_BYTES": "42949672960", "IMAGE_UPLOAD_TIMEOUT": "45m",
 		"MAX_CONCURRENT_CONNECTIONS": "64", "MAX_HANDSHAKES": "48", "MAX_CONNECTIONS_PER_IP": "24",
 		"MAX_HANDSHAKES_PER_IP": "6", "CONNECTION_RATE_LIMIT": "100", "CONNECTION_RATE_LIMIT_PER_IP": "12",
 		"HANDSHAKE_TIMEOUT":       "15s",
@@ -159,10 +149,11 @@ func TestServeFlagsOverrideEnvironment(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	options, err := readServeOptions([]string{
-		"-ldap-url=", "-auth-file=local.json", "-cpus=3", "-memory-budget=0", "-acme=false",
+		"-fido-attestation-ca=/new-roots.pem", "-cpus=3", "-memory-budget=0", "-acme=false",
 		"-vm-disk-max-size=600GiB",
 		"-memory-overhead=768", "-vm-cgroup-root=/delegated/flag-workers",
-		"-image-upload-limit=10737418240", "-image-upload-timeout=20m", "-ldap-admin-group=",
+		"-image-upload-limit=10737418240", "-image-upload-timeout=20m",
+		"-fido-allowed-aaguids=22222222-2222-3333-4444-555555555555",
 		"-max-connections=80", "-max-handshakes=40", "-max-connections-per-ip=20", "-max-handshakes-per-ip=5",
 		"-connection-rate-limit=120", "-connection-rate-limit-per-ip=10", "-handshake-timeout=12s",
 		"-rdp-bitmap-only=false", "-vm-profiling=false",
@@ -170,7 +161,8 @@ func TestServeFlagsOverrideEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if options.ldap.URL != "" || options.authFile != "local.json" || options.ldap.AdminGroup != "" {
+	if options.gateway.AttestationCA != "/new-roots.pem" ||
+		options.gateway.AllowedAAGUIDs != "22222222-2222-3333-4444-555555555555" {
 		t.Fatalf("string overrides not applied: %#v", options)
 	}
 	if options.manager.CPUs != 3 || options.manager.MemoryBudgetMiB != 0 || options.certificates.ACME ||
@@ -212,7 +204,6 @@ func TestServeRejectsInvalidVMDiskSize(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			clearServeEnvironment(t)
-			t.Setenv(config.AUTH_FILE, "local.json")
 			t.Setenv(config.VM_DISK_MAX_SIZE, tt.value)
 
 			_, err := readServeOptions(nil, io.Discard)
@@ -232,12 +223,11 @@ func TestServeEnvironmentRejectsUnsafeAuthentication(t *testing.T) {
 		name string
 		env  map[string]string
 	}{
-		{name: "missing authentication", env: map[string]string{}},
-		{name: "conflicting authentication", env: map[string]string{
-			"AUTH_FILE": "local.json", "LDAP_URL": "ldaps://directory.example.com",
+		{name: "missing roots", env: map[string]string{
+			"FIDO_ALLOWED_AAGUIDS": "11111111-2222-3333-4444-555555555555",
 		}},
-		{name: "remote static authentication", env: map[string]string{
-			"AUTH_FILE": "local.json", "LISTEN_ADDR": "0.0.0.0:8443",
+		{name: "missing models", env: map[string]string{
+			"FIDO_ATTESTATION_CA": "/tls/roots.pem",
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -304,7 +294,7 @@ func TestServeH264QPConfiguration(t *testing.T) {
 			if test.env != "" {
 				t.Setenv(config.H264_QP, test.env)
 			}
-			options, err := readServeOptions(append([]string{"-auth-file=local.json"}, test.args...), io.Discard)
+			options, err := readServeOptions(test.args, io.Discard)
 			if test.invalid {
 				if !errors.Is(err, errCommandUsage) || !strings.Contains(err.Error(), "H264_QP") ||
 					!strings.Contains(err.Error(), "51") {
@@ -328,7 +318,7 @@ func TestServeBitmapOnlyStillValidatesH264QP(t *testing.T) {
 	clearServeEnvironment(t)
 	t.Setenv(config.GATEWAY_RDP_BITMAP_ONLY, "true")
 	t.Setenv(config.H264_QP, "52")
-	_, err := readServeOptions([]string{"-auth-file=local.json"}, io.Discard)
+	_, err := readServeOptions(nil, io.Discard)
 	if !errors.Is(err, errCommandUsage) || !strings.Contains(err.Error(), config.H264_QP) {
 		t.Fatalf("invalid bitmap-only QP error = %v, want named command usage error", err)
 	}
@@ -354,7 +344,7 @@ func TestServeRDPBitmapOnlyConfiguration(t *testing.T) {
 				t.Setenv(config.GATEWAY_RDP_BITMAP_ONLY, test.env)
 			}
 			options, err := readServeOptions(
-				append([]string{"-auth-file=local.json"}, test.args...),
+				test.args,
 				io.Discard,
 			)
 			if err != nil {
@@ -364,6 +354,25 @@ func TestServeRDPBitmapOnlyConfiguration(t *testing.T) {
 				t.Fatalf("RDPBitmapOnly = %t, want %t", options.manager.RDPBitmapOnly, test.want)
 			}
 		})
+	}
+}
+
+func TestFIDODeploymentSettings(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"compose.yaml", ".env.example", "packaging/devbox-kvm.env"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{config.FIDO_ATTESTATION_CA, config.FIDO_ALLOWED_AAGUIDS} {
+			want := name + "="
+			if path == "compose.yaml" {
+				want = name + `: "${` + name + `-}"`
+			}
+			if !bytes.Contains(data, []byte(want)) {
+				t.Errorf("%s is missing %s", path, want)
+			}
+		}
 	}
 }
 
@@ -393,7 +402,7 @@ func TestServeIgnoresRemovedEnvironment(t *testing.T) {
 	t.Setenv("H264_ENCODER", "")
 	t.Setenv("H264_SLICES", "")
 	t.Setenv("RDP_PROFILE", "")
-	args := []string{"-auth-file=local.json"}
+	var args []string
 	want, err := readServeOptions(args, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -425,7 +434,7 @@ func TestServeIgnoresRemovedEnvironment(t *testing.T) {
 //nolint:paralleltest // clearServeEnvironment changes the process environment.
 func TestServeNetworkDestinationPolicy(t *testing.T) {
 	clearServeEnvironment(t)
-	options, err := readServeOptions([]string{"-auth-file=local.json"}, io.Discard)
+	options, err := readServeOptions(nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +443,7 @@ func TestServeNetworkDestinationPolicy(t *testing.T) {
 	}
 	t.Setenv(config.VM_NETWORK_POLICY, "allowlist")
 	t.Setenv(config.VM_NETWORK_ALLOW_CIDRS, "10.20.0.0/16")
-	options, err = readServeOptions([]string{"-auth-file=local.json"}, io.Discard)
+	options, err = readServeOptions(nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +451,7 @@ func TestServeNetworkDestinationPolicy(t *testing.T) {
 		t.Fatal("network policy environment was ignored")
 	}
 	options, err = readServeOptions([]string{
-		"-auth-file=local.json", "-vm-network-policy=internet", "-vm-network-allow-cidrs=192.168.2.10/32",
+		"-vm-network-policy=internet", "-vm-network-allow-cidrs=192.168.2.10/32",
 	}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -456,7 +465,7 @@ func TestServeNetworkDestinationPolicy(t *testing.T) {
 		{"-vm-network-allow-cidrs=0.0.0.0/0"},
 		{"-vm-network-allow-cidrs=10.0.0.1/24"},
 	} {
-		_, err := readServeOptions(append([]string{"-auth-file=local.json"}, args...), io.Discard)
+		_, err := readServeOptions(args, io.Discard)
 		if !errors.Is(err, errCommandUsage) {
 			t.Fatalf("invalid policy accepted: %v; %v", args, err)
 		}
@@ -467,9 +476,10 @@ func TestServeNetworkDestinationPolicy(t *testing.T) {
 func TestServeRejectsRemovedFlags(t *testing.T) {
 	clearServeEnvironment(t)
 	for _, arg := range []string{
+		"-auth-file=local.json", "-ldap-url=ldaps://example.com",
 		"-gpu-3d=true", "-gpu-3d=false", "-h264-slices=4", "-rdp-profile=smooth", "-encoder=software",
 	} {
-		_, err := readServeOptions([]string{"-auth-file=local.json", arg}, io.Discard)
+		_, err := readServeOptions([]string{arg}, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
 			t.Fatalf("removed flag %s: got %v, want unknown flag error", arg, err)
 		}

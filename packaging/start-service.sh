@@ -15,10 +15,6 @@ user=$(id -un) || fail 'cannot resolve the service user; check the devbox-kvm ac
 if [ "$uid" = 0 ] || [ "$user" != devbox-kvm ]; then
     fail 'start the gateway with systemctl start devbox-kvm.service.'
 fi
-if [ -z "${LDAP_URL:-}" ] && [ -z "${AUTH_FILE:-}" ]; then
-    fail 'configure LDAP_URL and LDAP_BASE_DN in /etc/devbox-kvm/devbox-kvm.env first.'
-fi
-
 service=/sys/fs/cgroup/system.slice/devbox-kvm.service
 workers="$service/workers"
 expected=/system.slice/devbox-kvm.service/supervisor

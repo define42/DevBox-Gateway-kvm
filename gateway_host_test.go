@@ -130,7 +130,6 @@ func TestServeHostFailurePrecedesInitialization(t *testing.T) {
 		return cause
 	}
 	args := []string{
-		"-ldap-url", "ldaps://directory.example.com", "-ldap-base-dn", "dc=example,dc=com",
 		"-state", state, "-vm-cgroup-root", "/delegated/workers",
 	}
 	ctx := t.Context()

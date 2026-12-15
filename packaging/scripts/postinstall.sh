@@ -32,4 +32,6 @@ fi
 
 # Configuration and starting the listener are operator decisions. Upgrades stop
 # the old service before replacing its executable, but never start it for you.
-printf '%s\n' 'DevBox installed. Configure /etc/devbox-kvm/devbox-kvm.env, then run systemctl enable --now devbox-kvm.service. After an upgrade, start the service again.'
+printf '%s\n' 'DevBox installed. Configure /etc/devbox-kvm/devbox-kvm.env.' \
+    'For first-time FIDO2 enrollment, follow the accounts init instructions in that file.' \
+    'Start the configured gateway with systemctl enable --now devbox-kvm.service.'

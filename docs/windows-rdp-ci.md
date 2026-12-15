@@ -13,8 +13,8 @@ a visible session of at least 30 seconds, and cleanup.
 The [Windows-only RDP workflow](../.github/workflows/rdp-windows.yml)
 runs automatically as part of [CI](../.github/workflows/ci.yml), and can also be
 started manually. It runs both our Go RDP test server and Microsoft's RDP ActiveX
-client on **one Windows runner**, over loopback. No Linux machine, KVM, external gateway, LDAP
-account, GitHub environment, or repository secrets are needed.
+client on **one Windows runner**, over loopback. No Linux machine, KVM, external gateway,
+passkey, GitHub environment or repository secrets are needed.
 
 The workflow builds the server from the checked-out commit. It uses the
 production `internal/rdp` implementation and software H.264 encoder, with a
@@ -130,7 +130,7 @@ so cleanup can remove it even if import times out after adding it. Cleanup
 requires the matching journal and exact public certificate; it never removes a
 preexisting certificate. Certificate verification remains enabled throughout.
 
-The fixture uses dummy test credentials, not LDAP credentials. Its purpose is to
+The fixture uses dummy test credentials. Its purpose is to
 exercise the RDP protocol and display/input paths; it is **not an authentication
 server** and must not be exposed outside loopback or reused as a production
 endpoint.
@@ -162,7 +162,7 @@ require successful Windows runs.
 
 Neither workflow validates audio playback: the fixture disables audio. They also
 do not test Linux KVM, VM boot, virtio framebuffer capture, the gateway's HTTPS
-login/routing grants/TLS proxy, LDAP validation, or a real guest desktop.
+login/routing grants/TLS proxy, per-VM password verification or a real guest desktop.
 
 For that additional full-path coverage, the separate
 [Windows RDP gateway compatibility workflow](windows-rdp-gateway-ci.md) connects

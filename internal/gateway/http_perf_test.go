@@ -137,7 +137,7 @@ func TestPerfSchemaPrivacyAndDownload(t *testing.T) {
 			base.vms[0].ImageID = "private-image-id"
 			base.vms[0].ImageName = "private-image-name"
 			s.config.DesktopImage = "/private/image.qcow2"
-			s.config.RequiredGroup = "private-access-group"
+			s.config.AttestationCA = "private-access-group"
 			s.config.KeyFile = "/private/tls-key.pem"
 			sampledAt := time.Date(2026, time.October, 18, 12, 0, 0, 0, time.UTC)
 			cpu, interval, fps, payloadRate := 251.5, 5.25, 9.5, 2048.5
