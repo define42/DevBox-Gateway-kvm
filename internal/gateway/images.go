@@ -238,11 +238,6 @@ func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader)
 		}
 	}
 	m.imageMu.RUnlock()
-	limit, err := m.reserveImport(ctx)
-	if err != nil {
-		return Image{}, err
-	}
-	defer m.releaseImport()
 	image := Image{ID: strings.ToLower(rand.Text()), Name: name, CreatedAt: time.Now().UTC()}
 	root := filepath.Join(m.config.DataDir, "images")
 	staging := filepath.Join(root, ".importing-"+image.ID)
@@ -253,9 +248,17 @@ func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader)
 		_ = os.RemoveAll(staging) //nolint:gosec // Only the server-generated private import directory.
 	}()
 	upload := filepath.Join(staging, "upload.qcow2")
+	// Include the staging directory itself in the free-space snapshot.
+	limit, err := m.reserveImport(ctx, upload)
+	if err != nil {
+		return Image{}, err
+	}
+	defer m.releaseImport()
 	if err := save(ctx, upload, input, limit); err != nil {
 		return Image{}, m.importError(err, limit)
 	}
+	prepared := filepath.Join(staging, "disk.qcow2")
+	m.finishImportFile(prepared)
 	image.VirtualSizeBytes, err = validateUploadedQCOW2(upload)
 	if err != nil {
 		return Image{}, err
@@ -263,10 +266,10 @@ func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader)
 	if err := validateDiskSize(image.VirtualSizeBytes, m.config.MaxDiskBytes); err != nil {
 		return Image{}, fmt.Errorf("uploaded image: %w", err)
 	}
-	prepared := filepath.Join(staging, "disk.qcow2")
 	if err := normalizeUploadedQCOW2(ctx, upload, prepared, limit); err != nil {
 		return Image{}, m.importError(err, limit)
 	}
+	m.finishImportFile("")
 	preparedVirtualSize, err := m.validatePrivateDisk(prepared)
 	if err != nil {
 		return Image{}, fmt.Errorf("normalized image: %w", err)

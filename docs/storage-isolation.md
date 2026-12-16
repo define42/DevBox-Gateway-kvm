@@ -34,8 +34,14 @@ free-space floor on the `images/` filesystem, any VM commitments on that same
 filesystem and 4 MiB for staging overhead. The expanded QCOW2 and normalized
 output can each use at most half the remainder. The usual
 [`IMAGE_UPLOAD_MAX_BYTES` limit](gateway.md#shared-base-images-and-administration)
-still applies to each file, including the upload itself. The gateway accounts
-for both temporary files until the import finishes.
+still applies to each file, including the upload itself.
+
+During an import, desktop creation and start checks reserve only the space
+the import may still need on the same filesystem. Allocated blocks reduce
+the current file's reservation up to its limit. Sparse holes receive no
+credit. Once the gateway finishes writing a file, its reservation ends and
+the filesystem's free-space reading accounts for it. The 4 MiB staging
+allowance stays reserved until the import finishes.
 
 ## Recovery
 

@@ -22,7 +22,9 @@ var (
 type storageAdmission struct {
 	mu          sync.Mutex
 	probe       func(string) (storageSpace, error)
-	importBytes int64
+	importBytes int64  // File limits still outstanding, plus staging overhead.
+	importLimit int64  // Maximum size of each staging file.
+	importFile  string // Only this file can grow during the current phase.
 	importFS    unix.Fsid
 }
 
@@ -77,6 +79,17 @@ const (
 	importMetadataBytes = 4 << 20
 )
 
+// Linux reports allocation in 512-byte units. Sparse holes consume no blocks,
+// while even a partial write can consume a whole filesystem block.
+func allocatedBytes(stat *unix.Stat_t) int64 {
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Size < 0 ||
+		stat.Blocks < 0 || stat.Blocks > math.MaxInt64/512 {
+		return 0
+	}
+
+	return stat.Blocks * 512
+}
+
 // A failed stat (including concurrent deletion) or a legacy VM earns no
 // credit. Never treat holes or potentially reflinked template blocks as free
 // capacity. Sample the allocations before reading filesystem availability.
@@ -86,12 +99,11 @@ func (m *Manager) remainingGrowth(vm VM) int64 {
 	}
 	var stat unix.Stat_t
 	path := filepath.Join(m.directory(vm.ID), "disk.img")
-	if err := unix.Lstat(path, &stat); err != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG ||
-		stat.Size < 0 || stat.Blocks < 0 || stat.Blocks > math.MaxInt64/512 {
+	if err := unix.Lstat(path, &stat); err != nil {
 		return vm.DiskSizeBytes
 	}
-	// Some filesystems preallocate beyond EOF. Do not credit that space.
-	allocated := max(0, min(stat.Size, stat.Blocks*512)-vm.CloneSizeBytes)
+	// VM disks can be preallocated beyond EOF. Keep that growth reserved.
+	allocated := max(0, min(stat.Size, allocatedBytes(&stat))-vm.CloneSizeBytes)
 
 	return max(0, vm.DiskSizeBytes-allocated)
 }
@@ -151,13 +163,16 @@ func (m *Manager) checkVMStorage(ctx context.Context, candidate *VM) error {
 	if err != nil {
 		return err
 	}
+	// Sample the growing file first so new writes cannot earn credit against
+	// an older, higher free-space reading.
+	outstanding := m.storage.remainingImport()
 	space, err := m.storage.probe(filepath.Join(m.config.DataDir, "vms"))
 	if err != nil {
 		return err
 	}
 	available := space.usable(m.config.MinFreeBytes)
 	if m.storage.importFS == space.fs {
-		available -= m.storage.importBytes
+		available -= outstanding
 	}
 	if required > available {
 		return ErrStorageCapacity
@@ -176,7 +191,7 @@ func (m *Manager) checkReservedStorage(ctx context.Context) error {
 // An upload may need both the expanded input and the normalized output.
 // Bound each by half the spare space so small imports still work on small
 // volumes. Published images and abandoned staging already reduce Bavail.
-func (m *Manager) reserveImport(ctx context.Context) (int64, error) {
+func (m *Manager) reserveImport(ctx context.Context, upload string) (int64, error) {
 	m.storage.mu.Lock()
 	defer m.storage.mu.Unlock()
 	vmSpace, err := m.storage.probe(filepath.Join(m.config.DataDir, "vms"))
@@ -205,13 +220,45 @@ func (m *Manager) reserveImport(ctx context.Context) (int64, error) {
 	}
 	limit := min(m.config.MaxImageUploadBytes, (available-importMetadataBytes)/2)
 	m.storage.importFS = space.fs
+	m.storage.importFile = upload
+	m.storage.importLimit = limit
 	m.storage.importBytes = 2*limit + importMetadataBytes
 
 	return limit, nil
 }
 
+// remainingImport runs under storage.mu. Only the active file in the private
+// staging directory can offset its own limit. Keep the full allowance if the
+// allocation cannot be verified.
+func (s *storageAdmission) remainingImport() int64 {
+	if s.importFile == "" {
+		return s.importBytes
+	}
+	var file, dir unix.Stat_t
+	if err := unix.Lstat(s.importFile, &file); err != nil || file.Nlink != 1 {
+		return s.importBytes
+	}
+	if err := unix.Lstat(filepath.Dir(s.importFile), &dir); err != nil ||
+		dir.Mode&unix.S_IFMT != unix.S_IFDIR || file.Dev != dir.Dev {
+		return s.importBytes
+	}
+
+	return s.importBytes - min(s.importLimit, allocatedBytes(&file))
+}
+
+// A synced, closed file has no future writes. Its blocks are already reflected
+// in Bavail, even when normalization renames the upload instead of copying it.
+func (m *Manager) finishImportFile(next string) {
+	m.storage.mu.Lock()
+	m.storage.importBytes -= m.storage.importLimit
+	m.storage.importFile = next
+	m.storage.mu.Unlock()
+}
+
 func (m *Manager) releaseImport() {
 	m.storage.mu.Lock()
 	m.storage.importBytes = 0
+	m.storage.importLimit = 0
+	m.storage.importFile = ""
 	m.storage.mu.Unlock()
 }

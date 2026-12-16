@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -80,6 +81,106 @@ func TestStorageImportProtectsDiskGrowth(t *testing.T) {
 	if _, err := m.ImportImage(t.Context(), "next.qcow2", bytes.NewReader(disk)); err != nil {
 		t.Fatalf("import on separate volume returned %v", err)
 	}
+}
+
+type importStorageProbe func()
+
+func (probe importStorageProbe) Read([]byte) (int, error) {
+	probe()
+
+	return 0, io.EOF
+}
+
+func TestStorageImportCreditsAllocatedBlocks(t *testing.T) {
+	t.Parallel()
+	m := newTestManager(t, "graceful")
+	createManagerVM(t, m, "alice", "desktop")
+	ctx := t.Context()
+	growth, err := m.diskCommitments(ctx, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The importer reserves all the space left after VM growth and headroom.
+	usable := growth + 32<<20
+	setImportSpace(m, usable, true)
+	var checks int
+	check := importStorageProbe(func() {
+		paths, err := filepath.Glob(filepath.Join(m.imageDirectory(""), ".importing-*", "upload.qcow2"))
+		if err != nil || len(paths) != 1 {
+			t.Fatalf("staged upload = %v, %v", paths, err)
+		}
+		var stat unix.Stat_t
+		if err := unix.Stat(paths[0], &stat); err != nil {
+			t.Fatal(err)
+		}
+		allocated := stat.Blocks * 512
+		checks++
+		setImportSpace(m, usable-allocated, true)
+		if err := m.checkReservedStorage(ctx); err != nil {
+			t.Errorf("VM admission with %d bytes already staged: %v", allocated, err)
+		}
+		setImportSpace(m, usable-allocated-1, true)
+		if err := m.checkReservedStorage(ctx); !errors.Is(err, ErrStorageCapacity) {
+			t.Errorf("VM admission one byte short: %v", err)
+		}
+	})
+	// Check both a partial filesystem block and the complete upload before EOF.
+	disk := catalogQCOW2("upload")
+	const split = 65537
+	input := io.MultiReader(bytes.NewReader(disk[:split]), check, bytes.NewReader(disk[split:]), check)
+	if _, err := m.ImportImage(ctx, "upload.qcow2", input); err != nil {
+		t.Fatal(err)
+	}
+	if checks != 2 {
+		t.Fatalf("checked admission %d times, want 2", checks)
+	}
+	if err := m.checkReservedStorage(ctx); err != nil {
+		t.Fatalf("VM admission after import: %v", err)
+	}
+}
+
+func TestStorageImportNormalizationReservation(t *testing.T) {
+	t.Parallel()
+	m := newTestManager(t, "graceful")
+	dir := t.TempDir()
+	upload := filepath.Join(dir, "upload.qcow2")
+	output := filepath.Join(dir, "disk.qcow2")
+	const limit = 8 << 20
+	setImportSpace(m, 2*limit+importMetadataBytes, true)
+	if _, err := m.reserveImport(t.Context(), upload); err != nil {
+		t.Fatal(err)
+	}
+	defer m.releaseImport()
+	check := func(want int64) {
+		t.Helper()
+		if got := m.storage.remainingImport(); got != want {
+			t.Fatalf("outstanding import reservation = %d, want %d", got, want)
+		}
+	}
+	check(2*limit + importMetadataBytes)
+	if err := os.WriteFile(upload, catalogQCOW2("source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The closed input still occupies disk space, but it can no longer grow.
+	m.finishImportFile(output)
+	check(limit + importMetadataBytes)
+	if err := os.WriteFile(output, catalogQCOW2("converted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(output, limit); err != nil {
+		t.Fatal(err)
+	}
+	var stat unix.Stat_t
+	if err := unix.Stat(output, &stat); err != nil {
+		t.Fatal(err)
+	}
+	allocated := stat.Blocks * 512
+	if allocated <= 0 || allocated >= limit {
+		t.Fatalf("expected a partially allocated sparse file, got %d bytes", allocated)
+	}
+	check(limit + importMetadataBytes - allocated)
+	m.finishImportFile("")
+	check(importMetadataBytes)
 }
 
 func TestStorageImportReservesSpaceAgainstCreate(t *testing.T) {
