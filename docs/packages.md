@@ -85,6 +85,9 @@ sudo systemctl status devbox-kvm
 sudo journalctl -u devbox-kvm -f
 ```
 
+If initialization stops before you receive the code, follow the
+[interrupted setup instructions](gateway.md#interrupted-first-setup).
+
 Trust the configured certificate, open the HTTPS address and select
 **Register a security key**. [Enroll the primary and backup administrator keys](gateway.md#accounts-and-security-keys)
 and sign in with a passkey.

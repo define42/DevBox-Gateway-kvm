@@ -53,7 +53,10 @@ type Accounts struct {
 	db *sql.DB
 }
 
-const accountsSchemaVersion = 2
+const (
+	accountsSchemaVersion = 2
+	accountsFilename      = "accounts.db"
+)
 
 const accountsSchema = `
 CREATE TABLE settings (
@@ -94,14 +97,19 @@ CREATE TABLE vm_access (
 INSERT INTO settings (singleton, schema_version) VALUES (1, ?);
 `
 
-// OpenAccounts only creates a database on explicit, exclusive local setup.
-// SQLite itself always uses mode=rw so a missing database cannot reset access.
+// OpenAccounts opens a store or creates an empty one for explicit setup.
+// Use InitAccounts to publish a new store with its first administrator.
 func OpenAccounts(dataDir string, initialize bool) (*Accounts, error) {
 	return OpenAccountsContext(context.Background(), dataDir, initialize)
 }
 
 // OpenAccountsContext is OpenAccounts with startup cancellation.
 func OpenAccountsContext(ctx context.Context, dataDir string, initialize bool) (*Accounts, error) {
+	return openAccountsFile(ctx, dataDir, accountsFilename, initialize)
+}
+
+// SQLite itself always uses mode=rw so a missing database cannot reset access.
+func openAccountsFile(ctx context.Context, dataDir, name string, initialize bool) (*Accounts, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -122,7 +130,7 @@ func OpenAccountsContext(ctx context.Context, dataDir string, initialize bool) (
 	if err = checkPrivateDirectory(dir); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, "accounts.db")
+	path := filepath.Join(dir, name)
 	f, err := openPrivateFile(path, flags)
 	if err != nil {
 		return nil, fmt.Errorf("open account database: %w", err)

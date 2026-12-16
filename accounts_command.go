@@ -62,17 +62,17 @@ func runAccounts(ctx context.Context, args []string, out io.Writer) (commandErr 
 		return fmt.Errorf("cannot lock gateway state, stop the service before changing accounts: %w", err)
 	}
 	defer func() { commandErr = errors.Join(commandErr, lock.Close()) }()
-	accounts, err := gateway.OpenAccountsContext(ctx, *dataDir, create)
-	if err != nil {
-		return err
-	}
-	defer func() { commandErr = errors.Join(commandErr, accounts.Close()) }()
 
 	var code string
 	switch action {
 	case "init":
-		code, err = accounts.Bootstrap(ctx, *user)
+		code, err = gateway.InitAccounts(ctx, *dataDir, *user)
 	case "recover":
+		accounts, openErr := gateway.OpenAccountsContext(ctx, *dataDir, false)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() { commandErr = errors.Join(commandErr, accounts.Close()) }()
 		account, findErr := accounts.ByName(ctx, *user)
 		if findErr != nil {
 			return findErr

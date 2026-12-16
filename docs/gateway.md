@@ -122,6 +122,18 @@ security prompt. There is no password fallback, public registration or demo acco
    registers a key the same way. A standard account needs one credential.
    Encourage everyone to add a backup.
 
+### Interrupted first setup
+
+`accounts init` publishes `accounts.db` only after creating the first
+administrator. It never replaces an existing database. If setup stops before
+you receive the enrollment code, keep the gateway stopped and check the same
+state directory you used for setup.
+
+- If `accounts.db` is absent, repeat the original `accounts init` command.
+- If `accounts.db` exists, keep it and follow the
+  [offline recovery procedure](#key-management-and-recovery) with the original
+  administrator username to issue a fresh code.
+
 ### Key management and recovery
 
 **Keep a spare passkey.** In **Security**, choose **Add a passkey** and store

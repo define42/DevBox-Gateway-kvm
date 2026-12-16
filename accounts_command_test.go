@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/define42/DevBox-Gateway-kvm/internal/gateway"
@@ -40,8 +41,16 @@ func TestAccountsCommands(t *testing.T) {
 			t.Fatalf("private account state %s should have permissions %v, stat error %v", path, mode, err)
 		}
 	}
-	if err := run(initArgs); err == nil || out.Len() != 0 {
+	path := filepath.Join(directory, "accounts.db")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(initArgs); !errors.Is(err, os.ErrExist) || out.Len() != 0 {
 		t.Fatal("repeated initialization replaced a pending administrator")
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("repeated initialization changed the account database: %v", err)
 	}
 	lock, err := gateway.LockStateDirectory(directory, false)
 	if err != nil {
@@ -61,6 +70,61 @@ func TestAccountsCommands(t *testing.T) {
 	}
 	if err := run([]string{"recover", "-data-dir", directory, "-user", "no_such_user"}); err == nil || out.Len() != 0 {
 		t.Fatal("cannot recover an unknown account")
+	}
+}
+
+type failedEnrollmentOutput func(string)
+
+func (fail failedEnrollmentOutput) Write(p []byte) (int, error) {
+	fail(string(p))
+
+	return 0, io.ErrClosedPipe
+}
+
+func TestAccountsInitOutputFailure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "gateway")
+	var lostCode, adminID string
+	// Losing the console at the first write must leave a recoverable administrator.
+	fail := failedEnrollmentOutput(func(message string) {
+		lostCode = readEnrollmentCode(t, message)
+		if lock, err := gateway.LockStateDirectory(dir, false); !errors.Is(err, syscall.EWOULDBLOCK) {
+			if lock != nil {
+				_ = lock.Close()
+			}
+			t.Fatalf("state directory must stay locked through enrollment output: %v", err)
+		}
+		accounts, err := gateway.OpenAccountsContext(ctx, dir, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer accounts.Close()
+		admin, err := accounts.Enrollment(ctx, lostCode)
+		if err != nil || !admin.IsAdmin || admin.Username != "admin" {
+			t.Fatalf("administrator missing at enrollment output: %v", err)
+		}
+		adminID = admin.ID
+	})
+	err := runAccounts(ctx, []string{"init", "-data-dir", dir, "-user", "admin"}, fail)
+	if !errors.Is(err, io.ErrClosedPipe) || strings.Contains(err.Error(), lostCode) {
+		t.Fatal("initialization must report the output failure without disclosing the code")
+	}
+	var out bytes.Buffer
+	if err := runAccounts(ctx, []string{"recover", "-data-dir", dir, "-user", "admin"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := gateway.OpenAccountsContext(ctx, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer accounts.Close()
+	admin, err := accounts.Enrollment(ctx, readEnrollmentCode(t, out.String()))
+	if err != nil || admin.ID != adminID || !admin.IsAdmin {
+		t.Fatalf("recovery failed to issue a code for the original administrator: %v", err)
+	}
+	if _, err := accounts.Enrollment(ctx, lostCode); !errors.Is(err, gateway.ErrAuthentication) {
+		t.Fatalf("lost enrollment code still accepted after recovery: %v", err)
 	}
 }
 

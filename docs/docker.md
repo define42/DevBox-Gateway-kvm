@@ -62,6 +62,10 @@ docker compose -f compose.yaml -f compose.cgroup.yaml up --build -d gateway
 docker compose -f compose.yaml -f compose.cgroup.yaml logs -f gateway
 ```
 
+If initialization stops before you receive the code, follow the
+[interrupted setup instructions](gateway.md#interrupted-first-setup)
+using the selected host storage directory.
+
 The first helper installs persistent host cgroup delegation; it does not restart
 Docker. The second detects `/dev/kvm`'s group and writes `KVM_GID` to `.env`,
 creating that file from `.env.example` when needed and preserving other settings.
