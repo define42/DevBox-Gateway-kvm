@@ -190,9 +190,12 @@ for the image, disk, firmware, and credential files stored there.
 
 For upgrades of a FIDO2 installation, verify the new download, shut down
 desktops, stop the service and back up the entire state directory including
-`accounts.db` before replacing the package. The first open upgrades schema
-version 1 to 2 and revokes pending regular-user recovery codes. Older binaries
-reject the updated database. See [account recovery](gateway.md#key-management-and-recovery).
+`accounts.db` before replacing the package. The upgrade steps below assume
+[account schema version 2](gateway.md#account-database-compatibility).
+For any other version, preserve the entire old state directory and prepare
+a fresh, empty `/var/lib/devbox-kvm` owned by `devbox-kvm` with mode 0700.
+After installing the package, follow the [first-time setup](#install-and-configure)
+to run `accounts init` before starting the service.
 
 ```bash
 sudo systemctl stop devbox-kvm

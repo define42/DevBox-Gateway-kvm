@@ -53,13 +53,14 @@ type Accounts struct {
 	db *sql.DB
 }
 
+const accountsSchemaVersion = 2
+
 const accountsSchema = `
 CREATE TABLE settings (
     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
     schema_version INTEGER NOT NULL,
     rp_id TEXT
 ) STRICT;
-INSERT INTO settings (singleton, schema_version) VALUES (1, 2);
 CREATE TABLE accounts (
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL UNIQUE,
@@ -90,6 +91,7 @@ CREATE TABLE vm_access (
     account_id TEXT NOT NULL REFERENCES accounts(id),
     password_hash TEXT NOT NULL DEFAULT ''
 ) STRICT;
+INSERT INTO settings (singleton, schema_version) VALUES (1, ?);
 `
 
 // OpenAccounts only creates a database on explicit, exclusive local setup.
@@ -154,33 +156,26 @@ func OpenAccountsContext(ctx context.Context, dataDir string, initialize bool) (
 }
 
 func (a *Accounts) checkSchema(ctx context.Context, initialize bool) error {
-	return a.write(ctx, func(tx *sql.Tx) error {
-		if initialize {
-			_, err := tx.ExecContext(ctx, accountsSchema)
+	if initialize {
+		return a.write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, accountsSchema, accountsSchemaVersion)
 
 			return err
-		}
-		var version int
-		row := tx.QueryRowContext(ctx, "SELECT schema_version FROM settings WHERE singleton=1")
-		if err := row.Scan(&version); err != nil {
-			return err
-		}
-		switch version {
-		case 1:
-			// Both web and console recovery advanced the account version.
-			// Invalidate outstanding regular-user recovery codes and prevent
-			// an older gateway from reopening the upgraded store.
-			_, err := tx.ExecContext(ctx, `DELETE FROM account_invites WHERE account_id IN
-				(SELECT id FROM accounts WHERE admin=0 AND version>1);
-				UPDATE settings SET schema_version=2 WHERE singleton=1;`)
+		})
+	}
 
-			return err
-		case 2:
-			return nil
-		default:
-			return fmt.Errorf("unsupported schema version %d: %w", version, ErrInvalid)
-		}
-	})
+	// Startup checks existing state before the manager holds the directory lock.
+	var version int
+	row := a.db.QueryRowContext(ctx, "SELECT schema_version FROM settings WHERE singleton=1")
+	if err := row.Scan(&version); err != nil {
+		return err
+	}
+	if version != accountsSchemaVersion {
+		return fmt.Errorf("%w: unsupported schema version %d (expected %d), run accounts init in a fresh state directory",
+			ErrInvalid, version, accountsSchemaVersion)
+	}
+
+	return nil
 }
 
 func (a *Accounts) Close() error { return a.db.Close() }

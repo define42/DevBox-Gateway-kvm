@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -449,43 +451,63 @@ func checkStorePrivileges(t *testing.T, a *Accounts, admin, ordinary Account) {
 	}
 }
 
-func TestAccountStoreRecoveryUpgrade(t *testing.T) {
+func TestAccountStoreRejectsIncompatibleSchema(t *testing.T) {
+	t.Parallel()
+	for _, version := range []int{1, 3} {
+		t.Run(fmt.Sprintf("version%d", version), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			dir := filepath.Join(t.TempDir(), "state")
+			store := testAccountStore(t, dir, true)
+			var initial int
+			if err := store.db.QueryRowContext(ctx, "SELECT schema_version FROM settings").Scan(&initial); err != nil {
+				t.Fatal(err)
+			}
+			if initial != 2 {
+				t.Fatalf("new database has schema version %d, want 2", initial)
+			}
+			if _, err := store.db.ExecContext(ctx, "UPDATE settings SET schema_version=?", version); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "accounts.db")
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenAccounts(dir, false)
+			if reopened != nil {
+				_ = reopened.Close()
+				t.Fatalf("opened unsupported schema version %d", version)
+			}
+			if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "fresh state directory") {
+				t.Fatalf("expected guidance for incompatible state, got %v", err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("opening an incompatible account database changed its contents")
+			}
+		})
+	}
+}
+
+func TestAccountStoreOfflineRecoverySurvivesRestart(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	dir := filepath.Join(t.TempDir(), "state")
-	old := testAccountStore(t, dir, true)
-	admin := enrollStoreUser(t, old, Account{}, "operator", 1)
-	user := enrollStoreUser(t, old, admin, "alice", 3)
+	db := testAccountStore(t, dir, true)
+	admin := enrollStoreUser(t, db, Account{}, "operator", 1)
+	user := enrollStoreUser(t, db, admin, "alice", 3)
 	vm := VM{ID: "desktop", Owner: user.Username}
 	const password = "original desktop password"
 	access := vmAccess{subject: user.ID, version: user.Version, hash: vmTestVerifier(t, password)}
-	if err := old.bindVM(ctx, vm, access); err != nil {
+	if err := db.bindVM(ctx, vm, access); err != nil {
 		t.Fatal(err)
-	}
-	first, err := old.Invite(ctx, admin, "bob", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// V1 used the same storage format for web and console recovery.
-	legacy, err := old.RecoverLocal(ctx, user.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := old.db.ExecContext(ctx, "UPDATE settings SET schema_version=1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-	db := testAccountStore(t, dir, false)
-	if _, err := db.Enrollment(ctx, legacy); !errors.Is(err, ErrAuthentication) {
-		t.Fatalf("legacy recovery code survived upgrade: %v", err)
-	}
-	if _, err := db.Enrollment(ctx, first); err != nil {
-		t.Fatalf("unrelated first invitation invalidated: %v", err)
-	}
-	if _, err := db.ReplaceInvitation(ctx, admin, user.ID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("could replace a recovery code after upgrade: %v", err)
 	}
 	code, err := db.RecoverLocal(ctx, user.ID)
 	if err != nil {
@@ -495,6 +517,9 @@ func TestAccountStoreRecoveryUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := testAccountStore(t, dir, false)
+	if _, err := restarted.ReplaceInvitation(ctx, admin, user.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("could replace a recovery code after restart: %v", err)
+	}
 	pending, err := restarted.Enrollment(ctx, code)
 	if err != nil || pending.ID != user.ID || pending.Active() {
 		t.Fatalf("new console recovery did not survive restart: %v", err)

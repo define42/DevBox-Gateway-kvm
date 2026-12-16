@@ -102,11 +102,12 @@ Explicit `-f` options override `COMPOSE_FILE`, so include the base and cgroup
 files when using them. The base `compose.yaml` alone leaves `VM_CGROUP_ROOT`
 empty and provides no delegated subtree, so gateway startup fails.
 
-After updating this checkout, run `make gateway-docker` to rebuild the
-gateway image and recreate its container using the saved `COMPOSE_FILE`.
-Stop desktops and the gateway first and back up the entire state directory.
-The [account database upgrade](gateway.md#key-management-and-recovery)
-from schema version 1 to 2 prevents older binaries from opening it.
+Before updating this checkout, stop desktops and the gateway and back up
+the entire state directory. With [account schema version 2](gateway.md#account-database-compatibility),
+run `make gateway-docker` after updating to rebuild the image and recreate
+the container using the saved `COMPOSE_FILE`. For any other schema version,
+keep the old directory intact, set `GATEWAY_STORAGE_PATH` to a new, empty
+directory and follow the first-time setup above, including `accounts init`.
 
 Old gateway firmware environment settings are ignored and may be removed;
 remove obsolete firmware flags from startup commands. See the

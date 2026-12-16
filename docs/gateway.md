@@ -164,12 +164,18 @@ account ID, VM ownership and both RDP and Linux passwords. Back up the entire
 private state tree while stopped. Never replace the account database to
 recover a login.
 
-**Upgrades.** Back up the stopped gateway before upgrading. The first open
-updates the account database from schema version 1 to 2. Older binaries
-reject the updated database. Original invitations and administrator codes
-remain valid until expiry. Outstanding regular-user recovery codes, including
-console codes and replaced invitations issued under version 1, are revoked.
-Use offline recovery for affected accounts.
+### Account database compatibility
+
+`accounts init` creates an `accounts.db` with schema version 2. The gateway
+and `accounts recover` accept only version 2. They reject other versions,
+including version 1, without migrating the database.
+
+Before upgrading, stop the gateway and back up the entire state directory.
+Reuse compatible state without running `accounts init` again. If the schema
+is incompatible, keep the old directory intact and run `accounts init` in a
+new, empty state directory. Point `serve` at that same directory and
+[enroll the first administrator](#first-sign-in-and-invitations). This starts
+a separate installation with no accounts or desktops from the old directory.
 
 ### Restricting authenticator models
 

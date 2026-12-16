@@ -39,7 +39,11 @@ func runServeWithHostCheck(
 	manager, config := options.manager, options.gateway
 	accounts, err := gateway.OpenAccountsContext(ctx, manager.DataDir, false)
 	if err != nil {
-		return fmt.Errorf("%w: open gateway accounts (run accounts init on first setup): %w", errHostRequirements, err)
+		if errors.Is(err, os.ErrNotExist) {
+			err = fmt.Errorf("%w (run accounts init on first setup)", err)
+		}
+
+		return fmt.Errorf("%w: open gateway accounts: %w", errHostRequirements, err)
 	}
 	defer func() { serveErr = errors.Join(serveErr, accounts.Close()) }()
 	config.Accounts, manager.Accounts = accounts, accounts
