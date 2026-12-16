@@ -361,6 +361,14 @@ func backendError(err error) (int, string) {
 	case errors.Is(err, errVMPublished):
 		return http.StatusInternalServerError, "The desktop was created, but its storage could not be confirmed. " +
 			"Check the desktop list before retrying and contact your administrator."
+	case errors.Is(err, ErrDiskBudget):
+		return http.StatusInsufficientStorage, "The total capacity of all VM disks exceeds the gateway budget. " +
+			"Contact your administrator."
+	case errors.Is(err, ErrStorageCapacity):
+		return http.StatusInsufficientStorage, "Not enough free storage remains for desktop growth. " +
+			"Contact your administrator."
+	case errors.Is(err, errStorageCheck):
+		return http.StatusServiceUnavailable, "Could not check available storage. Contact your administrator."
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return http.StatusInsufficientStorage, "Host storage is full or its quota has been reached. " +
 			"Contact your administrator; the operation could not be completed."

@@ -32,6 +32,8 @@ func TestNewSettingsDefaults(t *testing.T) {
 		config.VM_MEMORY_OVERHEAD_MIB:     "512",
 		config.VM_CGROUP_ROOT:             "",
 		config.VM_DISK_MAX_SIZE:           config.DefaultVMDiskMaxSize,
+		config.VM_DISK_BUDGET:             "auto",
+		config.STORAGE_MIN_FREE:           "auto",
 		config.MAX_VDI_PER_USER:           "3",
 		config.MAX_CONCURRENT_CREATIONS:   "2",
 		config.MAX_RUNNING_VMS:            "4",

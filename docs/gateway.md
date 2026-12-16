@@ -523,13 +523,12 @@ not delete existing templates or VMs: they remain visible and removable, but an
 oversized template cannot create a desktop and an oversized stopped VM cannot
 start. The gateway never grows or shrinks a disk to meet the setting.
 
-`VM_DISK_MAX_SIZE` applies to each virtual disk; it is not an aggregate physical
-storage quota. Sparse QCOW2 allocation, filesystem reflinks, subsequent guest
-writes, and QCOW2 metadata overhead mean actual state-directory use can differ
-from virtual capacity. The administrator is responsible for aggregate capacity,
-filesystem quotas, reserved space, and monitoring. H-04 remains an
-operator-managed shared-storage-exhaustion risk, not a vulnerability closed by
-the 500 GB default; see [storage responsibilities](storage-isolation.md).
+Creation and start also check the combined virtual capacity of all desktops
+against any explicit `VM_DISK_BUDGET` and check available space for disk growth
+above `STORAGE_MIN_FREE`. Stopped desktops count toward both checks. Templates
+consume filesystem space without counting toward the VM budget. The importer
+may lower the limit for each expanded and normalized file to fit both on disk.
+See [storage admission and recovery](storage-isolation.md).
 
 Upload and import requests default to a 30-minute timeout. To permit a larger
 file and a longer overall request:
@@ -623,8 +622,7 @@ and corresponding flag, or run `./devbox-kvm serve -help`.
 
 CPU, RAM, and H.264 quality settings apply when a VM process starts; they are
 gateway-wide settings, not per-image sizing. Restart running VMs after changing
-these settings. Count quotas and `VM_DISK_MAX_SIZE` are admission controls, not
-an aggregate physical-storage quota.
+these settings.
 
 Before initializing gateway TLS or desktop state, `serve` verifies Linux amd64,
 a non-root effective user, actual Landlock ABI 6 or newer, seccomp availability,

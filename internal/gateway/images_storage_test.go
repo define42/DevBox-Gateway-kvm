@@ -1,0 +1,129 @@
+package gateway
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"testing"
+
+	"golang.org/x/sys/unix"
+)
+
+func setImportSpace(m *Manager, usable int64, shared bool) {
+	m.config.MinFreeBytes = 1 << 20
+	m.storage.probe = func(path string) (storageSpace, error) {
+		fs := unix.Fsid{Val: [2]int32{1, 0}}
+		if !shared && path == m.imageDirectory("") {
+			fs.Val[0] = 2
+		}
+
+		return storageSpace{fs: fs, available: usable + m.config.MinFreeBytes, total: 1 << 30}, nil
+	}
+}
+
+func TestStorageImportStaging(t *testing.T) {
+	t.Parallel()
+	disk := catalogQCOW2("upload")
+	for _, test := range []struct {
+		name string
+		data []byte
+	}{
+		{"plain.qcow2", disk},
+		{"expanded.qcow2.zst", compressTestImage(t, disk)},
+		{"normalized.qcow2", compressedCatalogFixture(t, "zstd", bytes.Repeat([]byte{1}, 64<<10))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestManager(t, "graceful")
+			// Each fixture produces a six-cluster image. Allow one byte less
+			// than the combined input and output reservation, then exactly enough.
+			required := importMetadataBytes + 2*int64(len(disk))
+			setImportSpace(m, required-1, true)
+			_, err := m.ImportImage(t.Context(), test.name, bytes.NewReader(test.data))
+			if !errors.Is(err, ErrStorageCapacity) {
+				t.Fatalf("insufficient staging space returned %v", err)
+			}
+			entries, err := os.ReadDir(m.imageDirectory(""))
+			if err != nil || len(entries) != 0 || m.storage.importBytes != 0 {
+				t.Fatalf("staging = %v, reservation = %d, error = %v", entries, m.storage.importBytes, err)
+			}
+			setImportSpace(m, required, true)
+			image, err := m.ImportImage(t.Context(), test.name, bytes.NewReader(test.data))
+			if err != nil || image.SizeBytes != int64(len(disk)) || m.storage.importBytes != 0 {
+				t.Fatalf("retry = %+v, reservation = %d, error = %v", image, m.storage.importBytes, err)
+			}
+		})
+	}
+}
+
+func TestStorageImportProtectsDiskGrowth(t *testing.T) {
+	t.Parallel()
+	m := newTestManager(t, "graceful")
+	setImportSpace(m, 32<<20, true)
+	disk := catalogQCOW2("template")
+	image, err := m.ImportImage(t.Context(), "template.qcow2", bytes.NewReader(disk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateWithImage(t.Context(), "alice", "desktop", managerTestPasswordHash(), image.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both staging files and metadata fit, but the stopped VM needs another 2 MiB.
+	usable := int64(diskMetadataBytes + importMetadataBytes + 2*len(disk) + 1<<20)
+	setImportSpace(m, usable, true)
+	if _, err := m.ImportImage(t.Context(), "next.qcow2", bytes.NewReader(disk)); !errors.Is(err, ErrStorageCapacity) {
+		t.Fatalf("import on shared volume returned %v", err)
+	}
+	setImportSpace(m, usable, false)
+	if _, err := m.ImportImage(t.Context(), "next.qcow2", bytes.NewReader(disk)); err != nil {
+		t.Fatalf("import on separate volume returned %v", err)
+	}
+}
+
+func TestStorageImportReservesSpaceAgainstCreate(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name   string
+		shared bool
+		want   error
+	}{
+		{"shared", true, ErrStorageCapacity},
+		{"separate", false, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestManager(t, "graceful")
+			setImportSpace(m, 32<<20, test.shared)
+			reader, writer := io.Pipe()
+			defer writer.Close()
+			done := make(chan error, 1)
+			go func() {
+				defer reader.Close()
+				_, err := m.ImportImage(t.Context(), "paused.qcow2", reader)
+				done <- err
+			}()
+			if _, err := writer.Write(catalogQCOW2("paused")); err != nil {
+				t.Fatal(err)
+			}
+			// The importer has reserved its staging space and is waiting for EOF.
+			var createErr error
+			managerComplete(t, func() error {
+				_, createErr = m.Create(t.Context(), "alice", "desktop", managerTestPasswordHash())
+
+				return nil
+			})
+			if !errors.Is(createErr, test.want) {
+				t.Fatalf("create during upload = %v, want %v", createErr, test.want)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			managerComplete(t, func() error { return <-done })
+			if test.shared {
+				createManagerVM(t, m, "alice", "desktop")
+			}
+		})
+	}
+}

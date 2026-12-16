@@ -238,6 +238,11 @@ func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader)
 		}
 	}
 	m.imageMu.RUnlock()
+	limit, err := m.reserveImport(ctx)
+	if err != nil {
+		return Image{}, err
+	}
+	defer m.releaseImport()
 	image := Image{ID: strings.ToLower(rand.Text()), Name: name, CreatedAt: time.Now().UTC()}
 	root := filepath.Join(m.config.DataDir, "images")
 	staging := filepath.Join(root, ".importing-"+image.ID)
@@ -248,8 +253,8 @@ func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader)
 		_ = os.RemoveAll(staging) //nolint:gosec // Only the server-generated private import directory.
 	}()
 	upload := filepath.Join(staging, "upload.qcow2")
-	if err := save(ctx, upload, input, m.config.MaxImageUploadBytes); err != nil {
-		return Image{}, err
+	if err := save(ctx, upload, input, limit); err != nil {
+		return Image{}, m.importError(err, limit)
 	}
 	image.VirtualSizeBytes, err = validateUploadedQCOW2(upload)
 	if err != nil {
@@ -259,8 +264,8 @@ func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader)
 		return Image{}, fmt.Errorf("uploaded image: %w", err)
 	}
 	prepared := filepath.Join(staging, "disk.qcow2")
-	if err := normalizeUploadedQCOW2(ctx, upload, prepared, m.config.MaxImageUploadBytes); err != nil {
-		return Image{}, err
+	if err := normalizeUploadedQCOW2(ctx, upload, prepared, limit); err != nil {
+		return Image{}, m.importError(err, limit)
 	}
 	preparedVirtualSize, err := m.validatePrivateDisk(prepared)
 	if err != nil {
@@ -279,6 +284,14 @@ func (m *Manager) ImportImage(ctx context.Context, name string, input io.Reader)
 	}
 
 	return image, nil
+}
+
+func (m *Manager) importError(err error, limit int64) error {
+	if limit < m.config.MaxImageUploadBytes && errors.Is(err, ErrImageTooLarge) {
+		return ErrStorageCapacity
+	}
+
+	return err
 }
 
 func saveImageUpload(ctx context.Context, path string, input io.Reader, limit int64) (saveErr error) {

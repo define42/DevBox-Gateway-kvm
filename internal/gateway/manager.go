@@ -49,6 +49,8 @@ type ManagerConfig struct {
 	StartTimeout, StopTimeout                  time.Duration
 	MaxImageUploadBytes                        int64
 	MaxDiskBytes                               int64
+	DiskBudgetBytes                            int64 // Optional ceiling on all managed virtual disk capacities.
+	MinFreeBytes                               int64 // Zero selects automatic filesystem headroom.
 }
 
 // Manager persists each VM's disk, firmware variables, seed and TLS identity.
@@ -72,7 +74,8 @@ type Manager struct {
 	imageMu      sync.RWMutex
 	images       map[string]Image
 	imageImports chan struct{}
-	creations    chan struct{}         // Bounds provisioning I/O across all owners.
+	creations    chan struct{} // Bounds provisioning I/O across all owners.
+	storage      storageAdmission
 	vmFS         vmDirectoryFilesystem // Nil uses the host filesystem; tests inject I/O failures.
 	//nolint:containedctx // Owns the manager lifetime; never stores a caller context.
 	ctx       context.Context
@@ -157,6 +160,7 @@ func NewManager(config ManagerConfig) (*Manager, error) {
 		config: config, workerBinary: executable, vms: make(map[string]*managedVM), images: make(map[string]Image),
 		imageImports: make(chan struct{}, 1), lock: lock, ctx: ctx, cancel: cancel,
 		readMemory: readHostMemory, readResident: readProcessMemory,
+		storage:   storageAdmission{probe: readStorageSpace},
 		cgroups:   linuxVMCgroupFactory{},
 		processes: make(map[*managedProcess]struct{}), creations: make(chan struct{}, config.MaxCreations),
 	}
@@ -513,17 +517,21 @@ func (m *Manager) createWithAccess(ctx context.Context, owner, name, passwordHas
 	if err != nil {
 		return VM{}, fmt.Errorf("selected VM image: %w", err)
 	}
+	info, err := imageFile.Stat()
+	if err != nil {
+		return VM{}, fmt.Errorf("inspect selected template: %w", err)
+	}
 	v := newManagedVM(VM{
 		ImageID: image.ID, ImageName: image.Name,
-		DiskSizeBytes: size,
-		ID:            strings.ToLower(rand.Text()), Name: name, Owner: owner,
+		DiskSizeBytes: size, CloneSizeBytes: info.Size(),
+		ID: strings.ToLower(rand.Text()), Name: name, Owner: owner,
 		State: "creating", CreatedAt: time.Now().UTC(),
 	})
 	if err := v.lock(ctx); err != nil {
 		return VM{}, err
 	}
 	defer v.unlock()
-	if err := m.reserveVM(v); err != nil {
+	if err := m.reserveVM(ctx, v); err != nil {
 		return VM{}, err
 	}
 	err = m.prepareWithSlot(ctx, v.record, passwordHash, imageFile, report, access)
@@ -553,14 +561,28 @@ func (m *Manager) prepareWithSlot(
 	select {
 	case m.creations <- struct{}{}:
 		defer func() { <-m.creations }()
-	case <-ctx.Done():
-		return ctx.Err()
+	default:
+		select {
+		case m.creations <- struct{}{}:
+			defer func() { <-m.creations }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		// Host capacity can change while waiting for a provisioning slot.
+		if err := m.checkReservedStorage(ctx); err != nil {
+			return err
+		}
 	}
 
 	return m.prepareOpenImageWithProgress(ctx, record, passwordHash, imageFile, report, access)
 }
 
-func (m *Manager) reserveVM(v *managedVM) error {
+func (m *Manager) reserveVM(ctx context.Context, v *managedVM) error {
+	m.storage.mu.Lock()
+	defer m.storage.mu.Unlock()
+	if err := m.checkVMStorage(ctx, &v.record); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -621,6 +643,9 @@ func (m *Manager) Start(ctx context.Context, owner, id string) error {
 	}
 	if err := m.validateManagedDisk(filepath.Join(m.directory(v.record.ID), "disk.img"), v.record); err != nil {
 		return fmt.Errorf("validate VM disk before start: %w", err)
+	}
+	if err := m.checkReservedStorage(ctx); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	if m.isolationErr != nil {

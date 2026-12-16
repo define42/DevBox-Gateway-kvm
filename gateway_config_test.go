@@ -59,6 +59,9 @@ func TestServeDefaultVMDiskSize(t *testing.T) {
 			gateway.DefaultMaxDiskBytes,
 		)
 	}
+	if options.manager.DiskBudgetBytes != 0 || options.manager.MinFreeBytes != 0 {
+		t.Fatal("storage admission should use automatic limits by default")
+	}
 }
 
 //nolint:paralleltest // clearServeEnvironment changes the process environment.
@@ -70,7 +73,7 @@ func TestServeEnvironmentConfiguration(t *testing.T) {
 		"VM_KEYBOARD": "dk", "VM_VCPU_COUNT": "6",
 		"VM_MEMORY_MIB":        "8192",
 		"VM_MEMORY_BUDGET_MIB": "32768", "MAX_VDI_PER_USER": "5", "MAX_RUNNING_VMS": "8", "MAX_CONCURRENT_CREATIONS": "3",
-		"VM_DISK_MAX_SIZE":       "750GiB",
+		"VM_DISK_MAX_SIZE": "750GiB", "VM_DISK_BUDGET": "2TiB", "STORAGE_MIN_FREE": "15GB",
 		"VM_MEMORY_OVERHEAD_MIB": "1024", "VM_CGROUP_ROOT": "/sys/fs/cgroup/devbox/workers",
 		"IMAGE_UPLOAD_MAX_BYTES": "42949672960", "IMAGE_UPLOAD_TIMEOUT": "45m",
 		"VM_CREATE_TIMEOUT": "40m", "VM_START_TIMEOUT": "50s", "VM_STOP_TIMEOUT": "25s", "SESSION_TTL": "4h",
@@ -96,6 +99,7 @@ func TestServeEnvironmentConfiguration(t *testing.T) {
 			H264QP:   &qp, RDPBitmapOnly: true, NetworkPolicy: "internet",
 			CPUs: 6, MemoryMiB: 8192, MemoryBudgetMiB: 32768, MaxVMsPerUser: 5, MaxRunning: 8, MaxCreations: 3,
 			MaxDiskBytes: 750 << 30, MaxImageUploadBytes: 40 << 30,
+			DiskBudgetBytes: 2 << 40, MinFreeBytes: 15_000_000_000,
 			StartTimeout: 50 * time.Second, StopTimeout: 25 * time.Second,
 		},
 		gateway: gateway.Config{
@@ -137,7 +141,7 @@ func TestServeFlagsOverrideEnvironment(t *testing.T) {
 	for key, value := range map[string]string{
 		"FIDO_ATTESTATION_CA": "/tls/fido-roots.pem", "FIDO_ALLOWED_AAGUIDS": "11111111-2222-3333-4444-555555555555",
 		"VM_VCPU_COUNT": "8", "VM_MEMORY_BUDGET_MIB": "32768", "ACME_ENABLE": "true",
-		"VM_DISK_MAX_SIZE":       "malformed",
+		"VM_DISK_MAX_SIZE": "malformed", "VM_DISK_BUDGET": "0", "STORAGE_MIN_FREE": "",
 		"VM_MEMORY_OVERHEAD_MIB": "1024", "VM_CGROUP_ROOT": "/delegated/env-workers",
 		"IMAGE_UPLOAD_MAX_BYTES": "42949672960", "IMAGE_UPLOAD_TIMEOUT": "45m",
 		"MAX_CONCURRENT_CONNECTIONS": "64", "MAX_HANDSHAKES": "48", "MAX_CONNECTIONS_PER_IP": "24",
@@ -150,7 +154,7 @@ func TestServeFlagsOverrideEnvironment(t *testing.T) {
 	}
 	options, err := readServeOptions([]string{
 		"-fido-attestation-ca=/new-roots.pem", "-cpus=3", "-memory-budget=0", "-acme=false",
-		"-vm-disk-max-size=600GiB",
+		"-vm-disk-max-size=600GiB", "-vm-disk-budget=900GB", "-storage-min-free=4GiB",
 		"-memory-overhead=768", "-vm-cgroup-root=/delegated/flag-workers",
 		"-image-upload-limit=10737418240", "-image-upload-timeout=20m",
 		"-fido-allowed-aaguids=22222222-2222-3333-4444-555555555555",
@@ -175,6 +179,9 @@ func TestServeFlagsOverrideEnvironment(t *testing.T) {
 	if options.manager.MaxDiskBytes != 600<<30 {
 		t.Fatalf("VM disk size override = %d, want %d", options.manager.MaxDiskBytes, int64(600<<30))
 	}
+	if options.manager.DiskBudgetBytes != 900_000_000_000 || options.manager.MinFreeBytes != 4<<30 {
+		t.Fatal("storage admission flags did not override malformed environment values")
+	}
 	if options.manager.MemoryOverheadMiB != 768 || options.manager.CgroupRoot != "/delegated/flag-workers" {
 		t.Fatal("worker memory isolation flags did not override environment")
 	}
@@ -190,6 +197,25 @@ func TestServeFlagsOverrideEnvironment(t *testing.T) {
 }
 
 //nolint:paralleltest // clearServeEnvironment changes the process environment.
+func TestServeAutomaticStorageLimits(t *testing.T) {
+	clearServeEnvironment(t)
+	t.Setenv(config.VM_DISK_BUDGET, "1TiB")
+	t.Setenv(config.STORAGE_MIN_FREE, "5GB")
+	options, err := readServeOptions([]string{"-vm-disk-budget=auto", "-storage-min-free=auto"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.manager.DiskBudgetBytes != 0 || options.manager.MinFreeBytes != 0 {
+		t.Fatal("auto flags did not clear the configured storage limits")
+	}
+	for _, invalid := range []string{"-vm-disk-max-size=auto", "-vm-disk-budget=automatic", "-storage-min-free=0"} {
+		if _, err := readServeOptions([]string{invalid}, io.Discard); !errors.Is(err, errCommandUsage) {
+			t.Fatalf("invalid storage flag %q returned %v", invalid, err)
+		}
+	}
+}
+
+//nolint:paralleltest // clearServeEnvironment changes the process environment.
 func TestServeRejectsInvalidVMDiskSize(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -201,19 +227,17 @@ func TestServeRejectsInvalidVMDiskSize(t *testing.T) {
 		{name: "fraction", value: "1.5GB"},
 		{name: "overflow", value: "9223372036854775808"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			clearServeEnvironment(t)
-			t.Setenv(config.VM_DISK_MAX_SIZE, tt.value)
-
-			_, err := readServeOptions(nil, io.Discard)
-			if !errors.Is(err, errCommandUsage) {
-				t.Fatalf("readServeOptions error = %v, want command usage", err)
-			}
-			if !strings.Contains(err.Error(), config.VM_DISK_MAX_SIZE) {
-				t.Fatalf("readServeOptions error = %q, want setting name", err)
-			}
-		})
+	for _, key := range []string{config.VM_DISK_MAX_SIZE, config.VM_DISK_BUDGET, config.STORAGE_MIN_FREE} {
+		for _, tt := range tests {
+			t.Run(key+"/"+tt.name, func(t *testing.T) {
+				clearServeEnvironment(t)
+				t.Setenv(key, tt.value)
+				_, err := readServeOptions(nil, io.Discard)
+				if !errors.Is(err, errCommandUsage) || !strings.Contains(err.Error(), key) {
+					t.Fatalf("readServeOptions error = %v, want command usage naming %s", err, key)
+				}
+			})
+		}
 	}
 }
 

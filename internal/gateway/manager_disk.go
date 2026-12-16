@@ -29,6 +29,9 @@ func normalizeManagerStorageLimits(config *ManagerConfig) error {
 	if config.MaxDiskBytes == 0 {
 		config.MaxDiskBytes = DefaultMaxDiskBytes
 	}
+	if config.DiskBudgetBytes < 0 || config.MinFreeBytes < 0 {
+		return fmt.Errorf("storage budget and headroom must not be negative: %w", ErrInvalid)
+	}
 	if config.MaxDiskBytes < 0 {
 		return fmt.Errorf("virtual disk size limit must not be negative: %w", ErrInvalid)
 	}

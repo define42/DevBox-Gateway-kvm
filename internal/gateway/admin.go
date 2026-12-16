@@ -323,6 +323,12 @@ func (r *imageUploadReader) Read(p []byte) (int, error) {
 func imageError(w http.ResponseWriter, err error) {
 	var maxBytes *http.MaxBytesError
 	switch {
+	case errors.Is(err, ErrStorageCapacity):
+		http.Error(w, "There is not enough free storage to import this image and preserve space for desktop growth. "+
+			"Free up space or choose a smaller image.", http.StatusInsufficientStorage)
+	case errors.Is(err, ErrDiskBudget), errors.Is(err, errStorageCheck):
+		status, message := backendError(err)
+		http.Error(w, message, status)
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		http.Error(w, "Host storage is full or its quota has been reached. "+
 			"Free space or adjust the host quota before retrying.", http.StatusInsufficientStorage)

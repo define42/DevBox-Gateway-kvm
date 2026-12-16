@@ -333,8 +333,10 @@ printed code and your two credentials. Open **Admin → Base Images** and upload
 a QCOW2 desktop image. Users can then select it in **Create DevBox**. The host
 storage root contains `accounts.db`, templates under `images/`, VM disks at
 `vms/<id>/disk.img` and the gateway's TLS and ACME state. `docker compose down`
-preserves the host bind. Monitor aggregate filesystem capacity, quotas and
-free-space reserves separately from the per-disk virtual-size limit.
+preserves the host bind. Before creating or starting a desktop or importing an
+image, the gateway checks free space for future VM growth. By default it leaves
+5% of the filesystem free, up to 10 GiB. See [storage admission](docs/storage-isolation.md)
+to set a different floor or cap total VM disk capacity across all users.
 
 The `scratch`-based gateway image includes the static Go application with
 embedded OVMF firmware and CA certificates. The [Docker guide](docs/docker.md)
@@ -362,7 +364,8 @@ covers image uploads, storage, automatic TLS/ACME and account setup.
 The default limits are **3 desktops per user**, **4 running desktops globally**,
 and **20 GiB each** for the uploaded file, decompressed QCOW2, and normalized
 disk, with a **30-minute upload/import request limit**. These limits are
-configurable. Plan host resources and disk quotas separately.
+configurable. Available storage can further limit imports. Configure host
+filesystem quotas separately.
 
 The image catalog can be empty, including after removing its last template.
 Uploaded templates can be removed without deleting existing desktops because

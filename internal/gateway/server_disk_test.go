@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -106,13 +107,51 @@ func testDiskLimitStreamCreate(t *testing.T) {
 	t.Parallel()
 	fixture := newDiskLimitHTTPFixture(t)
 	growDiskForHTTPTest(t, fixture.manager.config.BaseImage)
+	assertDiskLimitCreationStream(t, diskLimitCreationRequest(t, fixture))
+}
+
+func diskLimitCreationRequest(t *testing.T, fixture diskLimitHTTPFixture) *httptest.ResponseRecorder {
+	t.Helper()
 	request := creationRequest(t, fixture.raw, fixture.csrf)
 	encoded := desktopForm(fixture.csrf, "desktop", DefaultImageID, "desktop passphrase").Encode()
 	request.Body = io.NopCloser(strings.NewReader(encoded))
 	request.ContentLength = int64(len(encoded))
 	result := httptest.NewRecorder()
 	fixture.server.routes().ServeHTTP(result, request)
-	assertDiskLimitCreationStream(t, result)
+
+	return result
+}
+
+func TestStorageAdmissionHTTPRequests(t *testing.T) {
+	t.Parallel()
+	f := newDiskLimitHTTPFixture(t)
+	vm := createManagerVM(t, f.manager, "alice", "existing")
+	check := func(result *httptest.ResponseRecorder, text string) {
+		t.Helper()
+		if result.Code != http.StatusInsufficientStorage || !strings.Contains(result.Body.String(), text) ||
+			strings.Contains(result.Body.String(), f.manager.config.DataDir) {
+			t.Fatalf("storage response = %d, %s", result.Code, result.Body.String())
+		}
+	}
+
+	f.manager.config.DiskBudgetBytes = vm.DiskSizeBytes
+	check(webRequest(f.server, http.MethodPost, "/vms", f.raw,
+		desktopForm(f.csrf, "desktop", DefaultImageID, "desktop passphrase")), "gateway budget")
+	// A progress stream has already sent its HTTP headers before admission.
+	stream := diskLimitCreationRequest(t, f)
+	events := decodeCreationEvents(t, stream.Body)
+	if len(events) == 0 || events[len(events)-1].Phase != "error" ||
+		!strings.Contains(events[len(events)-1].Error, "gateway budget") {
+		t.Fatalf("storage error missing from creation stream: %+v", events)
+	}
+
+	f.manager.config.MinFreeBytes = math.MaxInt64
+	for _, prefix := range []string{"/vms/", "/admin/vms/"} {
+		check(webRequest(f.server, http.MethodPost, prefix+vm.ID+"/start", f.raw,
+			url.Values{"csrf": {f.csrf}}), "free storage")
+	}
+	f.manager.config.MaxDiskBytes = DefaultMaxDiskBytes
+	check(uploadRequest(t, f.server, f.raw, f.csrf, catalogQCOW2("upload"), false, false), "free storage")
 }
 
 func testDiskLimitOwnerStart(t *testing.T) {

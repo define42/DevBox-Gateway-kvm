@@ -269,8 +269,9 @@ L1 tables are limited to 32 MiB and refcount tables to 8 MiB. Opening also check
 that the existing refcount table can cover all remaining guest-data and metadata
 allocations through the disk's advertised capacity. The backend grows refcount
 blocks but does not expand the refcount table; images without enough coverage
-must be converted before use. This check does not reserve host storage or prevent
-host filesystem exhaustion.
+must be converted before use. This check does not reserve host storage. The
+gateway separately checks [storage capacity](storage-isolation.md) before
+creating or starting a managed VM. Standalone `boot` skips those checks.
 
 Failed metadata updates restore the previous mapping before reclaiming newly
 allocated clusters. If recovery also fails, the open image rejects further

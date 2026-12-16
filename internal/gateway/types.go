@@ -30,6 +30,9 @@ type VM struct {
 	ImageName string    `json:"imageName,omitempty"`
 	// QCOW2 capacity is fixed at creation, outside guest-writable storage.
 	DiskSizeBytes int64 `json:"diskSizeBytes"`
+	// The original clone may share blocks with a template. Only subsequent
+	// allocation above this length can offset projected disk growth.
+	CloneSizeBytes int64 `json:"cloneSizeBytes,omitempty"`
 }
 
 // Endpoint identifies a gateway-only private RDP server and the certificate that authenticates it.

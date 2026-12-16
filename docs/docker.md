@@ -369,16 +369,7 @@ the Compose stack starts with an empty catalog and uses administrator uploads.
 
 `VM_DISK_MAX_SIZE` defaults to `500GB` per template and managed VM disk.
 Decimal `500GB` is exactly 500,000,000,000 bytes; binary `500GiB` is
-536,870,912,000 bytes. This is a virtual-capacity admission guard, not an
-aggregate physical-storage quota, and the gateway never grows or shrinks disks
-to meet it. Sparse images, reflinks, guest writes, and QCOW2 metadata overhead
-make actual volume use differ from virtual capacity.
-
-The administrator is responsible for provisioning and monitoring aggregate
-filesystem capacity, quotas, and a protected free-space reserve. The 500 GB
-default does not provide those controls. H-04 remains an operator-managed
-shared-storage-exhaustion risk, not a code-enforced isolation guarantee; see
-[storage responsibilities](storage-isolation.md).
+536,870,912,000 bytes. The gateway never resizes disks to meet this limit.
 
 An oversized upload is rejected before publication, an oversized configured
 `BASE_IMAGE` prevents startup, and capacity is checked again during desktop
@@ -387,6 +378,13 @@ VMs so they remain visible and removable, but an oversized template cannot be
 used to create a desktop and an oversized stopped VM cannot start. See
 [shared base images and administration](gateway.md#shared-base-images-and-administration)
 for accepted units and the separate QCOW2 import-format ceiling.
+
+The gateway checks the filesystem backing the bind mount for VM growth and
+image staging. By default it leaves 5% free, up to 10 GiB. Set
+`STORAGE_MIN_FREE` in `.env` to change this floor and `VM_DISK_BUDGET` to cap
+total VM virtual capacity across all users. Configure filesystem quotas on
+the host and monitor free blocks and inodes. See
+[storage admission and recovery](storage-isolation.md).
 
 Managed guest networking uses `user-isolated`; it needs neither a TUN device nor
 `NET_ADMIN`. The container does not need `--privileged` or a Docker socket.

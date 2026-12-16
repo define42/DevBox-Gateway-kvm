@@ -27,9 +27,9 @@ empty value remains empty. Malformed integer, boolean, or duration environment
 values fall back to their registered defaults. Parsed values still undergo the
 gateway's normal startup validation and default handling. For example, zero
 selects component defaults for CPU count, memory, quotas, session limits, and
-several timeouts. `VM_DISK_MAX_SIZE` is stricter: a blank, zero, negative,
-fractional, malformed, or overflowing value fails startup. It is parsed after
-flags, so a valid explicit flag can override a malformed environment value.
+several timeouts. For `VM_DISK_MAX_SIZE`, `VM_DISK_BUDGET` and `STORAGE_MIN_FREE`,
+blank, zero, negative, fractional, malformed or overflowing values fail startup.
+A valid explicit flag can override a malformed environment value.
 Durations use Go syntax such as `30s`, `10m`, and `8h`.
 Settings are read at startup; restart the gateway after changing them.
 
@@ -63,6 +63,8 @@ path selected by `GATEWAY_STORAGE_PATH`, which defaults to
 | `VM_MEMORY_OVERHEAD_MIB` | `512` | `-memory-overhead` | Host-memory allowance above guest RAM in each worker's reservation and hard cgroup limit, from 64 to 16384 MiB. |
 | `VM_CGROUP_ROOT` | Empty | `-vm-cgroup-root` | Required clean absolute path to the private delegated cgroup v2 subtree used for VM workers. Empty prevents gateway startup; the packaged service supplies it automatically. |
 | `VM_DISK_MAX_SIZE` | `500GB` | `-vm-disk-max-size` | Maximum virtual capacity of each template and managed VM disk. |
+| `VM_DISK_BUDGET` | `auto` | `-vm-disk-budget` | Maximum combined virtual capacity of all managed VM disks across all users. `auto` adds no ceiling beyond the storage checks. |
+| `STORAGE_MIN_FREE` | `auto` | `-storage-min-free` | Free space to leave on each storage filesystem. `auto` uses 5% of its total size, capped at 10 GiB. |
 | `MAX_VDI_PER_USER` | `3` | `-max-vms-per-user` | Desktop quota per account. |
 | `MAX_CONCURRENT_CREATIONS` | `2` | `-max-creations` | Gateway-wide simultaneous desktop provisioning limit, from `1` to `64`. Further requests wait within `VM_CREATE_TIMEOUT`. |
 | `MAX_RUNNING_VMS` | `4` | `-max-running` | Global running desktop limit. |
@@ -158,17 +160,17 @@ operator recovers the subtree and restarts it. An empty or invalid
 the clone-time `clone3` attachment after these checks pass, in which case that VM
 start is refused.
 
-`VM_DISK_MAX_SIZE` accepts a positive integer in bytes, optionally followed by
-`B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB`, or `TiB` (case-insensitive).
-Decimal units use powers of 1000, so the default `500GB` is exactly
-500,000,000,000 bytes. Binary units use powers of 1024, so `500GiB` is
-536,870,912,000 bytes. The setting is a per-disk virtual-capacity guard, not an
-allocated-block limit or aggregate physical-storage quota. It does not
-preallocate, grow, or shrink an image. See
-[shared base images and administration](gateway.md#shared-base-images-and-administration)
-for import and existing-VM behavior. H04 remains an operator-managed residual
-shared-storage-exhaustion risk; see
-[storage capacity responsibility](storage-isolation.md).
+`VM_DISK_MAX_SIZE`, `VM_DISK_BUDGET` and `STORAGE_MIN_FREE` accept a positive
+integer in bytes, optionally followed by `B`, `KB`, `MB`, `GB`, `TB`, `KiB`,
+`MiB`, `GiB` or `TiB` (case-insensitive). Decimal `500GB` is 500,000,000,000
+bytes. Binary `500GiB` is 536,870,912,000 bytes. Only the budget and free-space
+settings also accept `auto`.
+
+For example, `VM_DISK_BUDGET=2TiB` and `STORAGE_MIN_FREE=20GiB` let the gateway
+admit up to 2 TiB of VM disks if the filesystem can accommodate their growth
+and leave 20 GiB free. Stopped desktops still count. See
+[storage admission and recovery](storage-isolation.md) and
+[image import limits](gateway.md#shared-base-images-and-administration).
 
 All VM boot disks and configured base images must be standalone QCOW2. Disk
 opens always use the QCOW2 decoder; raw data and invalid headers are rejected.
@@ -270,11 +272,9 @@ not read by the native executable and does not change the native
 `DATA_ROOT_DIR` default. Keep `DATA_ROOT_DIR=/var/lib/devbox-kvm` with the shipped
 Compose mount; an override requires updating the mount target as well.
 
-Compose does not configure or verify aggregate block or inode capacity,
-filesystem quotas, or a protected free-space reserve. The administrator must
-prepare the host path and owns capacity planning, optional quotas and reserves,
-monitoring, recovery, and backups; no particular filesystem type is required.
-See [storage capacity responsibility](storage-isolation.md).
+Prepare the host path and monitor free blocks and inodes. The gateway checks
+available space at admission. Compose leaves host filesystem quotas, recovery
+reserves and backups to the operator. See [storage admission](storage-isolation.md).
 
 `PUBLIC_ADDRESS` defaults to
 `GATEWAY_HOST:GATEWAY_PORT` when it is unset. Keep the internal `LISTEN_ADDR`

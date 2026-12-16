@@ -30,6 +30,8 @@ const (
 	VM_MEMORY_OVERHEAD_MIB     = "VM_MEMORY_OVERHEAD_MIB"
 	VM_CGROUP_ROOT             = "VM_CGROUP_ROOT"
 	VM_DISK_MAX_SIZE           = "VM_DISK_MAX_SIZE"
+	VM_DISK_BUDGET             = "VM_DISK_BUDGET"
+	STORAGE_MIN_FREE           = "STORAGE_MIN_FREE"
 	MAX_VDI_PER_USER           = "MAX_VDI_PER_USER"
 	MAX_CONCURRENT_CREATIONS   = "MAX_CONCURRENT_CREATIONS"
 	MAX_RUNNING_VMS            = "MAX_RUNNING_VMS"
@@ -124,6 +126,10 @@ func NewSettings() *Settings {
 	s.SetString(VM_CGROUP_ROOT,
 		"Delegated cgroup v2 directory for memory-confined VM workers; required for gateway startup", "")
 	s.SetString(VM_DISK_MAX_SIZE, "Maximum virtual disk capacity per template and desktop", DefaultVMDiskMaxSize)
+	s.SetString(VM_DISK_BUDGET,
+		"Total virtual disk capacity across all desktops (auto uses available storage without an extra cap)", "auto")
+	s.SetString(STORAGE_MIN_FREE,
+		"Free space to retain on each storage filesystem (auto keeps 5% up to 10 GiB)", "auto")
 	s.SetInt(MAX_VDI_PER_USER, "Desktop quota per account", 3)
 	s.SetInt(MAX_CONCURRENT_CREATIONS, "Maximum simultaneous desktop provisioning operations", 2)
 	s.SetInt(MAX_RUNNING_VMS, "Global running desktop limit", 4)
