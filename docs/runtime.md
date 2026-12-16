@@ -635,9 +635,9 @@ PCM over RDP lowered the pitch and caused playback to fall progressively behind
 the source. Resampling each 10 ms of guest audio from 480 to 441 stereo frames
 preserves the pitch and playback duration without changing the guest sound card.
 
-After upgrading, stop and start an existing desktop from the dashboard to run
-the updated worker. Reconnecting or rebooting inside the guest keeps the
-existing worker and its audio settings.
+After upgrading, restart the gateway in a maintenance window, then start the
+desktop from the dashboard to run the updated worker. Reconnecting or rebooting
+inside the guest keeps the existing worker and its audio settings.
 
 Playback requires both:
 

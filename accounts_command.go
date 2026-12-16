@@ -13,9 +13,10 @@ import (
 
 func accountsHelp(out io.Writer) {
 	fmt.Fprintln(out, "Usage: devbox-kvm accounts <init|recover> -user NAME [-data-dir DIR]")
-	fmt.Fprintln(out, "Stop the gateway and run as the owner of its state directory (DATA_ROOT_DIR).")
+	fmt.Fprintln(out, "Run as the state directory owner. Stop the gateway for offline commands.")
 	fmt.Fprintln(out, "  init      Create the first administrator and print a private enrollment code.")
 	fmt.Fprintln(out, "  recover   Revoke a user's keys and print a new private enrollment code.")
+	fmt.Fprintln(out, "            Use -online to request recovery from the running local gateway.")
 }
 
 func runAccounts(ctx context.Context, args []string, out io.Writer) (commandErr error) {
@@ -42,10 +43,11 @@ func runAccounts(ctx context.Context, args []string, out io.Writer) (commandErr 
 	flags.Usage = func() { accountsHelp(out) }
 	dataDir := flags.String("data-dir", config.NewSettings().Get(config.DATA_ROOT_DIR), "Gateway state directory")
 	user := flags.String("user", "", "Permanent account username")
+	online := flags.Bool("online", false, "Request recovery from the running gateway's private local socket")
 	if err := parseCommand(flags, args[1:]); err != nil {
 		return err
 	}
-	if *dataDir == "" || !gateway.ValidDesktopUsername(*user) {
+	if *dataDir == "" || !gateway.ValidDesktopUsername(*user) || (*online && action != "recover") {
 		accountsHelp(out)
 
 		return errCommandUsage
@@ -54,8 +56,16 @@ func runAccounts(ctx context.Context, args []string, out io.Writer) (commandErr 
 		return err
 	}
 
-	// Take the same exclusive directory lock as the VM manager. No existing
-	// sessions or queued connections may survive local recovery.
+	if *online {
+		code, err := gateway.RecoverOnline(ctx, *dataDir, *user)
+		if err != nil {
+			return fmt.Errorf("local online recovery failed: %w", err)
+		}
+
+		return printEnrollmentCode(out, *user, code)
+	}
+
+	// Offline commands cannot modify the store while a gateway is running.
 	create := action == "init"
 	lock, err := gateway.LockStateDirectory(*dataDir, create)
 	if err != nil {
@@ -83,9 +93,13 @@ func runAccounts(ctx context.Context, args []string, out io.Writer) (commandErr 
 		return err
 	}
 
+	return printEnrollmentCode(out, *user, code)
+}
+
+func printEnrollmentCode(out io.Writer, username, code string) error {
 	// Only the explicitly invoked account command prints this secret. Never
 	// generate or log a bootstrap code automatically on service startup.
-	_, err = fmt.Fprintf(out, "Private one-time enrollment code for %s (expires in 10 minutes)\n%s\n", *user, code)
+	_, err := fmt.Fprintf(out, "Private one-time enrollment code for %s (expires in 10 minutes)\n%s\n", username, code)
 
 	return err
 }

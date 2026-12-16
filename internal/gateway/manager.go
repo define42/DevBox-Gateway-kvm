@@ -41,8 +41,9 @@ type ManagerConfig struct {
 	Keyboard                                   string
 	VMProfiling                                bool // Opt-in private per-worker CPU profiling sockets.
 	CPUs, MemoryMiB, MaxVMsPerUser, MaxRunning int
-	MemoryBudgetMiB                            int    // Zero selects an automatic host-memory budget.
-	MemoryOverheadMiB                          int    // Host-side worker allowance above guest RAM.
+	MemoryBudgetMiB                            int // Zero selects an automatic host-memory budget.
+	MemoryOverheadMiB                          int // Host-side worker allowance above guest RAM.
+	WorkerLimits                               WorkerLimits
 	CgroupRoot                                 string // Empty disables starts, not isolation.
 	NetworkPolicy, NetworkAllowCIDRs           string // Internet default; explicit CIDRs permit LAN/host access.
 	MaxCreations                               int    // Bounds provisioning I/O across all owners.
@@ -216,10 +217,9 @@ func NewManager(config ManagerConfig) (*Manager, error) {
 }
 
 func (s *GatewayState) startManager(config ManagerConfig) (*Manager, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("locate current executable: %w", err)
-	}
+	// The package can replace its pathname while desktops are running.
+	// Exec the running gateway's inode for every worker until the next restart.
+	const executable = "/proc/self/exe"
 	if err := prepareManagerFirmware(config.DataDir); err != nil {
 		return nil, err
 	}
@@ -229,7 +229,7 @@ func (s *GatewayState) startManager(config ManagerConfig) (*Manager, error) {
 		imageImports: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 		readMemory: readHostMemory,
 		storage:    storageAdmission{probe: readStorageSpace},
-		cgroups:    linuxVMCgroupFactory{},
+		cgroups:    linuxVMCgroupFactory{limits: config.WorkerLimits},
 		processes:  make(map[*managedProcess]struct{}), creations: make(chan struct{}, config.MaxCreations),
 	}
 	if config.CgroupRoot != "" {

@@ -155,24 +155,8 @@ func loadIdentity(certFile, keyFile, host string) (tls.Certificate, error) {
 
 func persistentIdentity(dir, host string) (tls.Certificate, error) {
 	certFile, keyFile := filepath.Join(dir, "gateway.crt"), filepath.Join(dir, "gateway.key")
-	_, certErr := os.Lstat(certFile)
-	_, keyErr := os.Lstat(keyFile)
-	if errors.Is(certErr, fs.ErrNotExist) && errors.Is(keyErr, fs.ErrNotExist) {
-		certificate, key, err := newIdentity(host)
-		if err != nil {
-			return tls.Certificate{}, err
-		}
-		if err := writeNewIdentityFile(keyFile, key); err != nil {
-			return tls.Certificate{}, err
-		}
-		if err := writeNewIdentityFile(certFile, certificate); err != nil {
-			return tls.Certificate{}, err
-		}
-	} else if certErr != nil || keyErr != nil {
-		return tls.Certificate{}, fmt.Errorf(
-			"incomplete TLS identity; restore gateway.crt and gateway.key or move both aside: %w",
-			errors.Join(certErr, keyErr),
-		)
+	if err := ensureIdentityPair(dir, host, certFile, keyFile); err != nil {
+		return tls.Certificate{}, err
 	}
 	pair, err := loadPair(certFile, keyFile)
 	if err != nil {
@@ -216,7 +200,11 @@ func replaceCertificate(path string, contents []byte) error {
 		return err
 	}
 
-	return os.Rename(file.Name(), path)
+	if err := os.Rename(file.Name(), path); err != nil {
+		return err
+	}
+
+	return syncIdentityDirectory(filepath.Dir(path))
 }
 
 func writeNewIdentityFile(path string, contents []byte) error {

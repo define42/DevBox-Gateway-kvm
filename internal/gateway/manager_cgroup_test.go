@@ -16,7 +16,7 @@ const testCgroupVMID = "abcdefghijklmnopqrstuvwxyz"
 func TestPrepareVMLaunchCgroup(t *testing.T) {
 	t.Parallel()
 	system := newFakeVMCgroupSystem()
-	group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+	group, err := WorkerLimits{}.prepare(system, "/delegated", testCgroupVMID, 768<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestValidateVMCgroupRootAtStartup(t *testing.T) {
 			system := newFakeVMCgroupSystem()
 			system.root.children["empty-external"] = system.newChildNode()
 			system.root.files["cgroup.events"] = tt.events
-			err := validateVMCgroupRootAtStartup(system, "/delegated")
+			err := WorkerLimits{}.validateRoot(system, "/delegated")
 			if (err != nil) != tt.wantError {
 				t.Fatalf("Validate = %v, wantError %t", err, tt.wantError)
 			}
@@ -183,7 +183,7 @@ func TestPrepareVMLaunchCgroupRejectsUnsafeOrUnavailableHierarchy(t *testing.T) 
 			if memoryMax == 0 && tt.name != "zero memory" {
 				memoryMax = 768 << 20
 			}
-			group, err := prepareVMLaunchCgroupWithSystem(system, root, vmID, memoryMax)
+			group, err := WorkerLimits{}.prepare(system, root, vmID, memoryMax)
 			if group != nil || !errors.Is(err, ErrCgroupUnavailable) {
 				t.Fatalf("prepare = (%v, %v), want nil ErrCgroupUnavailable", group, err)
 			}
@@ -200,7 +200,7 @@ func TestPrepareVMLaunchCgroupDoesNotReuseExistingChild(t *testing.T) {
 	system.names = []string{"vm-existing", "vm-new"}
 	existing := system.newChildNode()
 	system.root.children[system.names[0]] = existing
-	group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+	group, err := WorkerLimits{}.prepare(system, "/delegated", testCgroupVMID, 768<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestPrepareVMLaunchCgroupBoundsNameCollisions(t *testing.T) {
 		system.names = append(system.names, name)
 		system.root.children[name] = system.newChildNode()
 	}
-	group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+	group, err := WorkerLimits{}.prepare(system, "/delegated", testCgroupVMID, 768<<20)
 	if group != nil || !errors.Is(err, ErrCgroupUnavailable) {
 		t.Fatalf("prepare = (%v, %v), want collision failure", group, err)
 	}
@@ -251,7 +251,7 @@ func TestVMLaunchCgroupApplyFailsClosed(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			system := newFakeVMCgroupSystem()
-			group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+			group, err := WorkerLimits{}.prepare(system, "/delegated", testCgroupVMID, 768<<20)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -273,7 +273,7 @@ func TestVMLaunchCgroupApplyFailsClosed(t *testing.T) {
 func TestVMLaunchCgroupCleanupRefusesReplacement(t *testing.T) {
 	t.Parallel()
 	system := newFakeVMCgroupSystem()
-	group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+	group, err := WorkerLimits{}.prepare(system, "/delegated", testCgroupVMID, 768<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestVMLaunchCgroupCleanupRetriesTransientBusy(t *testing.T) {
 	t.Parallel()
 	system := newFakeVMCgroupSystem()
 	system.removeErrors = []error{unix.EBUSY, nil}
-	group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+	group, err := WorkerLimits{}.prepare(system, "/delegated", testCgroupVMID, 768<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestVMLaunchCgroupCleanupRetriesTransientBusy(t *testing.T) {
 func TestVMLaunchCgroupCleanupKillsDescendants(t *testing.T) {
 	t.Parallel()
 	system := newFakeVMCgroupSystem()
-	group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+	group, err := WorkerLimits{}.prepare(system, "/delegated", testCgroupVMID, 768<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestVMLaunchCgroupCleanupKillsDescendants(t *testing.T) {
 func TestVMLaunchCgroupCleanupFailureClosesDescriptors(t *testing.T) {
 	t.Parallel()
 	system := newFakeVMCgroupSystem()
-	group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+	group, err := WorkerLimits{}.prepare(system, "/delegated", testCgroupVMID, 768<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,6 +388,7 @@ type fakeVMCgroupNode struct {
 	children   map[string]*fakeVMCgroupNode
 	closeCount int
 	killWrites int
+	ioWrites   []string
 }
 
 type fakeVMCgroupDirectory struct {
@@ -507,6 +508,9 @@ func (d *fakeVMCgroupDirectory) WriteFile(name, value string) error {
 	}
 	if _, exists := d.node.files[name]; !exists {
 		return os.ErrNotExist
+	}
+	if name == "io.max" {
+		d.node.ioWrites = append(d.node.ioWrites, value)
 	}
 	if replacement, exists := d.node.system.writeValues[name]; exists {
 		value = replacement

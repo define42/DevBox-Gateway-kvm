@@ -123,7 +123,14 @@ func TestRDPDiagnosticPasswordAndSession(t *testing.T) {
 			endpoint := startTestBackend(t, func(conn net.Conn) bool {
 				return passwordBackendHandshake(conn, nil)
 			})
-			s, _, cert, raw, _ := startGatewayForTest(t, endpoint)
+			var mirror bytes.Buffer
+			audit := testAuditLog(t, auditDir(t), &mirror, auditMaxBytes)
+			var secrets []string
+			// Check after the server has stopped and drained its audit queue.
+			t.Cleanup(func() {
+				checkRDPAudit(t, mirror.Bytes(), secrets, valid)
+			})
+			s, _, cert, raw, _ := startGatewayForTest(t, endpoint, audit)
 			key, _, _ := s.store.session(raw, "127.0.0.1")
 			token, err := s.store.grant(key, "mine")
 			if err != nil {
@@ -133,6 +140,7 @@ func TestRDPDiagnosticPasswordAndSession(t *testing.T) {
 			if valid {
 				password = "rdp-password"
 			}
+			secrets = []string{token, raw, password, "diagnostics-secret-desktop-traffic", endpoint.Address}
 			front := dialFrontRDP(t, s, cert, token)
 			if err := passwordClientHandshake(front, "alice", password); err != nil {
 				t.Fatal(err)

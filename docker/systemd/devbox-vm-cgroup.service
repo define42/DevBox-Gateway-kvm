@@ -1,11 +1,11 @@
 [Unit]
-Description=Prepare the delegated DevBox VM memory and process cgroup
+Description=Prepare the delegated DevBox VM worker cgroup
 Before=docker.service
 
 [Service]
 Type=exec
 Slice=devbox.slice
-Delegate=memory pids
+Delegate=memory pids cpu io
 DelegateSubgroup=supervisor
 ExecStart=/usr/bin/sleep infinity
 ExecStartPost=/usr/local/libexec/devbox-prepare-cgroup

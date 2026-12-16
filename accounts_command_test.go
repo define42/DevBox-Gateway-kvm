@@ -49,8 +49,11 @@ func TestAccountsCommands(t *testing.T) {
 	if err := run(initArgs); !errors.Is(err, os.ErrExist) || out.Len() != 0 {
 		t.Fatal("repeated initialization replaced a pending administrator")
 	}
+	if err := run(append(recoverArgs, "-online")); !errors.Is(err, os.ErrNotExist) || out.Len() != 0 {
+		t.Fatal("online recovery without a listener must not fall back to offline recovery")
+	}
 	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
-		t.Fatalf("repeated initialization changed the account database: %v", err)
+		t.Fatalf("rejected account command changed the account database: %v", err)
 	}
 	lock, err := gateway.LockStateDirectory(directory, false)
 	if err != nil {
@@ -147,6 +150,7 @@ func TestAccountsUsage(t *testing.T) {
 		{"init"},
 		{"init", "-user", "root"},
 		{"init", "-user", "admin", "extra"},
+		{"init", "-online", "-user", "admin"},
 		{"recover", "-user", "../wrong"},
 	} {
 		if len(args) != 0 {

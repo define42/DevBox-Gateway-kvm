@@ -143,6 +143,11 @@ raise AssertionError((name, args))
                        for call in calls for arg in call[1:]), calls
         return result, calls
 
+    # No automatic port opening with an unset or empty option.
+    set_state(firewalld=True, ufw=True)
+    _, calls = run(FIREWALL_MANAGE="")
+    assert not calls and not state()["ports"] and not state()["profiles"]
+
     # Both firewall planes and all selected zones, including default.
     set_state(firewalld=True)
     run()

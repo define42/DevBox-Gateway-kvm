@@ -17,7 +17,7 @@ UMask=0077
 
 # systemd 254+ keeps the gateway outside its process-free VM subtree.
 Slice=system.slice
-Delegate=memory pids
+Delegate=memory pids cpu io
 DelegateSubgroup=supervisor
 # The root helper changes only gateway-owned firewall rules for LISTEN_ADDR.
 ExecStartPre=+/usr/libexec/devbox-kvm/configure-firewall

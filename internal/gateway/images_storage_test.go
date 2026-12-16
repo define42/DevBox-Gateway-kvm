@@ -228,3 +228,56 @@ func TestStorageImportReservesSpaceAgainstCreate(t *testing.T) {
 		})
 	}
 }
+
+func TestStorageBtrfsSubvolumeReservations(t *testing.T) {
+	t.Parallel()
+	// Different subvolume f_fsid values, one filesystem UUID. Simulate an
+	// unavailable ioctl and an independent physical pool as controls.
+	for _, tc := range []struct {
+		name   string
+		pool   byte
+		shared bool
+	}{
+		{"subvolumes", 1, true}, {"unavailable", 0, true}, {"independent", 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestManager(t, "graceful")
+			createManagerVM(t, m, "alice", "existing")
+			ctx := t.Context()
+			growth, err := m.diskCommitments(ctx, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.config.MinFreeBytes = 1
+			m.config.MaxImageUploadBytes = 1 << 30
+			free := growth + importMetadataBytes + 4096 + 1
+			m.storage.probe = func(path string) (storageSpace, error) {
+				st := unix.Statfs_t{Type: unix.BTRFS_SUPER_MAGIC, Blocks: 1 << 30, Frsize: 1, Bavail: uint64(free)}
+				st.Fsid.Val[0] = 1
+				pool := byte(1)
+				if filepath.Base(path) == "images" {
+					st.Fsid.Val[0] = 2
+					pool = tc.pool
+				}
+				space, probeErr := filesystemSpace(st)
+				space.pool[0] = pool
+
+				return space, probeErr
+			}
+			limit, err := m.reserveImport(ctx, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.releaseImport()
+			if (limit == 2048) != tc.shared {
+				t.Fatalf("import limit = %d, shared=%v", limit, tc.shared)
+			}
+			free = growth + 1
+			err = m.checkReservedStorage(ctx)
+			if (tc.shared && !errors.Is(err, ErrStorageCapacity)) || (!tc.shared && err != nil) {
+				t.Fatalf("VM admission with outstanding import: %v", err)
+			}
+		})
+	}
+}

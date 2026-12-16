@@ -338,8 +338,10 @@ func TestAddNum(t *testing.T) {
 		case kvm.EXITIO:
 			direction, size, port, count, offset := run.IO()
 			if direction == uint64(kvm.EXITIOOUT) && size == 1 && port == 0x3f8 && count == 1 {
-				p := uintptr(unsafe.Pointer(run))
-				c := *(*byte)(unsafe.Pointer(p + uintptr(offset)))
+				if offset >= uint64(len(r)) {
+					t.Fatalf("I/O offset %d outside %d-byte run mapping", offset, len(r))
+				}
+				c := r[offset]
 				t.Logf("output from IO port: \"%c\"\n", c)
 
 				if c != '4' && c != '\n' {

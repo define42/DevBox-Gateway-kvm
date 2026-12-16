@@ -509,3 +509,28 @@ func TestServeRejectsRemovedFlags(t *testing.T) {
 		}
 	}
 }
+
+//nolint:paralleltest // clearServeEnvironment changes the process environment.
+func TestServeWorkerResourceLimits(t *testing.T) {
+	clearServeEnvironment(t)
+	t.Setenv(config.VM_CPU_QUOTA_PERCENT, "150")
+	t.Setenv(config.VM_IO_MAX, "8:0 rbps=1048576")
+	options, err := readServeOptions(nil, io.Discard)
+	want, parseErr := gateway.ParseWorkerLimits("150", "8:0 rbps=1048576")
+	if err != nil || parseErr != nil || options.manager.WorkerLimits != want {
+		t.Fatalf("environment worker limits = %#v, %v", options.manager.WorkerLimits, err)
+	}
+	t.Setenv(config.VM_CPU_QUOTA_PERCENT, "invalid")
+	if _, err := readServeOptions(nil, io.Discard); !errors.Is(err, errCommandUsage) {
+		t.Fatalf("malformed CPU limit = %v", err)
+	}
+	t.Setenv(config.VM_IO_MAX, "8:0 wbps=0")
+	args := []string{"-vm-cpu-quota-percent=0"}
+	if _, err := readServeOptions(args, io.Discard); !errors.Is(err, errCommandUsage) {
+		t.Fatalf("malformed I/O limit = %v", err)
+	}
+	options, err = readServeOptions(append(args, "-vm-io-max="), io.Discard)
+	if err != nil || options.manager.WorkerLimits != (gateway.WorkerLimits{}) {
+		t.Fatalf("explicit overrides = %#v, %v", options.manager.WorkerLimits, err)
+	}
+}

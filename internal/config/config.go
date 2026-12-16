@@ -25,6 +25,8 @@ const (
 	GATEWAY_VM_PROFILING       = "GATEWAY_VM_PROFILING"
 	VM_KEYBOARD                = "VM_KEYBOARD"
 	VM_VCPU_COUNT              = "VM_VCPU_COUNT"
+	VM_CPU_QUOTA_PERCENT       = "VM_CPU_QUOTA_PERCENT"
+	VM_IO_MAX                  = "VM_IO_MAX"
 	VM_MEMORY_MIB              = "VM_MEMORY_MIB"
 	VM_MEMORY_BUDGET_MIB       = "VM_MEMORY_BUDGET_MIB"
 	VM_MEMORY_OVERHEAD_MIB     = "VM_MEMORY_OVERHEAD_MIB"
@@ -120,6 +122,9 @@ func NewSettings() *Settings {
 	s.SetBool(GATEWAY_VM_PROFILING, "Enable private, on-demand VM worker CPU profiling sockets", false)
 	s.SetString(VM_KEYBOARD, "Guest keyboard layout", "us")
 	s.SetInt(VM_VCPU_COUNT, "vCPUs per desktop", 2)
+	// Parse after flags so a malformed resource limit cannot silently disable it.
+	s.SetString(VM_CPU_QUOTA_PERCENT, "Per-worker CPU quota (100 = one CPU, 0 = inherit)", "0")
+	s.SetString(VM_IO_MAX, "Per-worker io.max rules (MAJOR:MINOR rbps=N wbps=N, comma between devices)", "")
 	s.SetInt(VM_MEMORY_MIB, "MiB per desktop", 4096)
 	s.SetInt(VM_MEMORY_BUDGET_MIB, "Maximum MiB reserved for running desktops including overhead (0: automatic)", 0)
 	s.SetInt(VM_MEMORY_OVERHEAD_MIB, "Per-worker host memory allowance above guest RAM, enforced by cgroup", 512)

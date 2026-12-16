@@ -94,6 +94,33 @@ func TestGPUDisplayResizeNotification(t *testing.T) {
 	}
 }
 
+func TestGPUReconnectRespectsMonitorOff(t *testing.T) {
+	t.Parallel()
+	g, injected := newResizeGPU(t)
+	display := &RDPDisplay{}
+	g.display = display
+	// This fixture has no active scanout. Avoid closing the bare RDP stub.
+	defer func() { g.display = nil }()
+	width, height := int(g.width), int(g.height)
+	display.repaintOnConnect.Store(true)
+	if err := g.SetDisplaySize(width, height); err != nil {
+		t.Fatal(err)
+	}
+	if injected.Load() != 0 || display.repaintOnConnect.Load() {
+		t.Fatal("reconnect tried to wake an inactive scanout or left a pending repaint")
+	}
+	g.scanout[0] = 1
+	display.repaintOnConnect.Store(true)
+	for range 2 {
+		if err := g.SetDisplaySize(width, height); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if injected.Load() != 1 {
+		t.Fatalf("got %d interrupts, want a single repaint", injected.Load())
+	}
+}
+
 func TestGPUDisplaySizeValidationAndReset(t *testing.T) {
 	t.Parallel()
 	g, injected := newResizeGPU(t)

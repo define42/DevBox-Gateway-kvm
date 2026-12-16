@@ -175,15 +175,16 @@ Account records, key registrations, RDP password verifiers and VM ownership
 are stored in `accounts.db` beneath the selected host storage root. If a
 user loses all keys or an administrator misses an enrollment window, follow
 the [account recovery procedure](gateway.md#key-management-and-recovery).
-A trusted host operator must independently verify the user's identity and
-shut down the desktops first. Replace `administrator` with the affected
-username. Recovery revokes that account's previous keys and enrollment codes.
+Verify the user's identity independently. From a trusted operator console,
+replace `administrator` with the affected username.
 
 ```bash
-docker compose stop gateway
-docker compose run --rm gateway accounts recover -user administrator
-docker compose -f compose.yaml -f compose.cgroup.yaml up -d gateway
+docker compose exec gateway /usr/local/bin/devbox-kvm accounts recover -online -user administrator
 ```
+
+Only that account's keys, codes and sessions are revoked. If the gateway is
+already stopped, use `docker compose run --rm gateway accounts recover -user administrator`
+and restart with `docker compose -f compose.yaml -f compose.cgroup.yaml up -d gateway`.
 
 Give the one-time code directly to the verified user in private. They have
 ten minutes to enroll. Keep the state directory intact.
@@ -416,7 +417,10 @@ docker compose -f compose.yaml -f compose.cgroup.yaml up --build -d gateway
 ```
 
 Managed workers require Linux 6.12+ with Landlock ABI 6 enabled and seccomp; see
-[worker confinement](worker-sandbox.md). The delegation helper alone requires Linux 5.14 or newer with cgroup v2 memory and pids support,
+[worker confinement](worker-sandbox.md). For [worker CPU and I/O limits](configuration.md#worker-cpu-and-io-limits),
+stop the gateway, rerun `sudo ./docker/setup-cgroup.sh` and restart
+`devbox-vm-cgroup.service` before setting `VM_CPU_QUOTA_PERCENT` or `VM_IO_MAX`.
+The delegation helper alone requires Linux 5.14 or newer with cgroup v2 memory and pids support,
 systemd 254 or newer, Docker's `systemd` cgroup driver, and no rootless mode or UID
 remapping. It installs and enables `devbox-vm-cgroup.service` under `devbox.slice`,
 plus a Docker ordering drop-in so delegation is prepared before Docker on future

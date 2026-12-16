@@ -7,6 +7,7 @@ import (
 	"math"
 	"path/filepath"
 	"sync"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -25,21 +26,54 @@ type storageAdmission struct {
 	importBytes int64  // File limits still outstanding, plus staging overhead.
 	importLimit int64  // Maximum size of each staging file.
 	importFile  string // Only this file can grow during the current phase.
-	importFS    unix.Fsid
+	importSpace storageSpace
 }
 
 type storageSpace struct {
 	total, available int64
 	fs               unix.Fsid
+	btrfs            bool
+	pool             [16]byte
 }
 
 func readStorageSpace(path string) (storageSpace, error) {
-	var stat unix.Statfs_t
-	if err := unix.Statfs(path, &stat); err != nil {
+	fd, err := unix.Open(path, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
 		return storageSpace{}, fmt.Errorf("%w: %w", errStorageCheck, err)
 	}
+	defer unix.Close(fd)
+	var stat unix.Statfs_t
+	if err := unix.Fstatfs(fd, &stat); err != nil {
+		return storageSpace{}, fmt.Errorf("%w: %w", errStorageCheck, err)
+	}
+	space, err := filesystemSpace(stat)
+	if err == nil && space.btrfs {
+		space.pool = btrfsPool(fd)
+	}
 
-	return filesystemSpace(stat)
+	return space, err
+}
+
+// Linux folds the subvolume ID into statfs.f_fsid. BTRFS_IOC_FS_INFO
+// (_IOR(0x94, 31, 1024) in linux/btrfs.h) returns the whole filesystem UUID.
+func btrfsPool(fd int) [16]byte {
+	const fsInfo = 0x8400941f
+	var info [1024]byte
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), fsInfo, uintptr(unsafe.Pointer(&info)))
+	if errno != 0 {
+		return [16]byte{}
+	}
+
+	return [16]byte(info[16:32])
+}
+
+func (s storageSpace) sharesPool(other storageSpace) bool {
+	if s.btrfs && other.btrfs {
+		// Treat an unavailable UUID as shared to avoid promising the space twice.
+		return s.pool == [16]byte{} || other.pool == [16]byte{} || s.pool == other.pool
+	}
+
+	return s.fs == other.fs
 }
 
 func filesystemSpace(stat unix.Statfs_t) (storageSpace, error) {
@@ -53,6 +87,7 @@ func filesystemSpace(stat unix.Statfs_t) (storageSpace, error) {
 	// The bounds above cover both products. Bavail excludes privileged blocks.
 	space := storageSpace{
 		total: int64(stat.Blocks) * unit, available: int64(stat.Bavail) * unit, fs: stat.Fsid,
+		btrfs: stat.Type == unix.BTRFS_SUPER_MAGIC,
 	}
 	if stat.Files != 0 && stat.Ffree == 0 {
 		space.available = 0
@@ -171,7 +206,7 @@ func (m *Manager) checkVMStorage(ctx context.Context, candidate *VM) error {
 		return err
 	}
 	available := space.usable(m.config.MinFreeBytes)
-	if m.storage.importFS == space.fs {
+	if m.storage.importSpace.sharesPool(space) {
 		available -= outstanding
 	}
 	if required > available {
@@ -209,7 +244,7 @@ func (m *Manager) reserveImport(ctx context.Context, upload string) (int64, erro
 		return 0, err
 	}
 	available := space.usable(m.config.MinFreeBytes)
-	if vmSpace.fs == space.fs {
+	if vmSpace.sharesPool(space) {
 		if growthErr != nil {
 			return 0, growthErr
 		}
@@ -219,7 +254,7 @@ func (m *Manager) reserveImport(ctx context.Context, upload string) (int64, erro
 		return 0, ErrStorageCapacity
 	}
 	limit := min(m.config.MaxImageUploadBytes, (available-importMetadataBytes)/2)
-	m.storage.importFS = space.fs
+	m.storage.importSpace = space
 	m.storage.importFile = upload
 	m.storage.importLimit = limit
 	m.storage.importBytes = 2*limit + importMetadataBytes

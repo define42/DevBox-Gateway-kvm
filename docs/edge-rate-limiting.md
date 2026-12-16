@@ -1,75 +1,95 @@
 # Gateway edge rate limiting
 
-The gateway's separate unauthenticated connection budget, per-source limits,
-absolute authentication deadline, and accept-rate limits bound application work.
-They cannot prevent a TCP SYN flood or protect an overloaded upstream link.
-Use a source-preserving network firewall in front of an Internet-facing gateway;
-use your provider's upstream filtering for volumetric attacks.
+Application limits take effect after TCP acceptance. Use source-preserving
+filtering on every public path and arrange upstream protection with your
+provider. The gateway and Compose leave the rules below to the host operator.
+The package's optional firewall helper only opens a port.
 
-## Opt-in Linux host example
+## Generate a host policy
 
-[deploy/gateway-rate-limit.nft](../deploy/gateway-rate-limit.nft) is an additive
-nftables example for the shared HTTPS/RDP TCP port. It does not flush the
-existing firewall or change which ports are otherwise permitted. It drops only
-over-budget initial SYN packets to the configured destination and interface;
-ordinary established-session traffic is not rate-limited. SYN retransmissions
-also consume tokens.
-
-The `prerouting` hook at priority `-300` runs before connection tracking and
-destination NAT. This lets one rule cover a native listener and a rootful Docker
-published port while seeing the source address and destination port before
-translation. It does not replace existing INPUT/FORWARD policy. See the
-[Netfilter hook ordering](https://wiki.nftables.org/wiki-nftables/index.php/Netfilter_hooks),
-[nftables manual](https://netfilter.org/projects/nftables/manpage.html), and
-[Docker's original-destination guidance](https://docs.docker.com/engine/network/firewall-iptables/#match-the-original-ip-and-ports-for-requests).
-
-Edit all four definitions before installing:
-
-- `gateway_interface`: the external interface receiving client traffic, not the
-  Docker bridge. Add equivalent rules for every exposed ingress interface.
-- `gateway_ipv4` and `gateway_ipv6`: destination addresses as seen by that host
-  on ingress. Behind a cloud/router NAT, these may be private addresses. Remove
-  a family's matching rule if it is unused; cover every published address if
-  there are several. The sample's documentation addresses provide no protection.
-- `gateway_port`: the public host port, such as `GATEWAY_PORT=8443` in Compose or
-  `443` for ACME TLS-ALPN-01, even when Docker forwards it to container port 8443.
-
-The rules first allow 16 SYN/second with a 32-packet burst per IPv4 address or
-IPv6 `/64`, grouping IPv6 privacy addresses within a prefix. Only SYNs passing
-that source meter reach the shared 256 SYN/second bucket with a 512-packet burst,
-so one over-limit source cannot drain the shared budget. Each source meter holds
-at most 32,768 entries and expires idle entries after one minute. A failed meter
-insertion falls through to the final drop. Successful source checks use `goto`
-so the shared bucket returns to `prerouting`, skipping that fallback drop.
-These are starting values, not capacity measurements. Tune them alongside the
-[application limits](configuration.md), allowing headroom for SYN retransmissions,
-browsers opening several connections, clients sharing NAT, and certificate
-validation. Keep the global limit: source rotation can evade source-only limits.
-The meter mechanism follows the official
-[nftables meter examples](https://wiki.nftables.org/wiki-nftables/index.php/Meters).
-
-Review and validate the edited file on the deployment host before applying it.
-`--check` validates without committing firewall changes and normally requires
-root/CAP_NET_ADMIN. Keep an out-of-band administrative session available:
+[render-edge.py](../deploy/render-edge.py) generates nftables rules for the
+shared HTTPS and RDP port using [this template](../deploy/gateway-rate-limit.nft.in).
+Run it with Python 3.9 or later. These example addresses are reserved for
+documentation. Substitute the host's actual ingress interface, destination
+addresses as seen before local NAT, and published port. Use the external
+port even if Docker forwards it to a different container port.
 
 ```bash
-sudo nft --check --file deploy/gateway-rate-limit.nft
-sudo nft --file deploy/gateway-rate-limit.nft
+python3 deploy/render-edge.py --interface eth0 --port 8443 \
+  --ipv4 192.0.2.10 --ipv6 2001:db8::10 > gateway-edge.nft
+```
+
+Repeat each option as needed. The rules match every combination of supplied
+interfaces, addresses and ports. Omit a family only when it has no published
+address. Include TCP 443 when using ACME TLS-ALPN-01. The generator rejects
+invalid settings and never installs a policy. Its optional `--check` runs
+`nft --check` before printing the output.
+
+The first prerouting chain runs at priority -300, before connection tracking.
+It checks SYNs against a per-source rate and a shared rate. Each source
+meter holds up to 32,768 entries and expires idle entries after one minute.
+An over-limit source or failed insertion drops the SYN before it can consume
+the shared budget. Retransmissions consume tokens.
+
+The second chain runs at -150, after connection tracking and before
+destination NAT. It caps tracked connections for each source and across all
+configured listeners. Both stages group IPv6 clients by /64 and IPv4 clients
+by address. The caps apply to new SYNs. Connection tracking can retain entries
+after a client disconnects. Meter and connection counts restart on reload.
+See the [nftables manual](https://netfilter.org/projects/nftables/manpage.html)
+and [Netfilter hook ordering](https://wiki.nftables.org/wiki-nftables/index.php/Netfilter_hooks).
+
+| Option | Default | Scope |
+| --- | ---: | --- |
+| `--source-rate` | 16 | SYNs per second per source, with twice that burst |
+| `--global-rate` | 256 | Total SYNs per second, with twice that burst |
+| `--source-connections` | 64 | Tracked connections per source |
+| `--global-connections` | 384 | Total tracked connections |
+
+Size these starting values alongside the [application limits](configuration.md).
+Allow headroom for shared office addresses, browser connections and certificate
+validation. Check for legitimate clients hitting both layers of limits.
+
+Review the generated file, keep out-of-band access available and validate
+on the deployment host before installation. Use nftables 1.0.9 or later with
+connection tracking and connection limits available. Each load replaces only
+the dedicated table in one transaction. Other rules still determine which
+ports are open. Persist the reviewed policy through the host's firewall
+configuration and check it after a reboot.
+
+```bash
+sudo nft --check --file gateway-edge.nft
+sudo nft --file gateway-edge.nft
 sudo nft list table inet devbox_kvm_gateway_edge
 ```
 
-The first command in the file refuses installation if its dedicated table already
-exists, avoiding duplicated rules on reload. Manage later replacements through
-your firewall configuration system as an atomic transaction; do not repeatedly
-load this file or flush the host ruleset. Integrate the reviewed rules with that
-system's boot-time configuration so they survive a reboot. To remove only this
-example's protection:
+## Restrict outbound access
+
+For the native package, [gateway-egress.nft](../deploy/gateway-egress.nft)
+applies a separate outbound allowlist to the dedicated `devbox-kvm` user,
+including the gateway itself. It preserves replies to tracked inbound
+connections. **The empty sets block all outbound connections**, including
+existing outbound flows, DNS and ACME renewal. Configure exact IPv4 and
+port pairs in the TCP and UDP sets before installing. IPv6 outbound access
+remains blocked. Use operator-managed PEM files if automatic renewal needs
+destinations outside the policy.
+
+Pair this with `VM_NETWORK_POLICY=allowlist` and narrow
+[`VM_NETWORK_ALLOW_CIDRS`](runtime.md#networking). If guests need DNS,
+choose a restricted resolver and allow it on both TCP and UDP port 53.
+The user ID is shared, so destinations allowed for the gateway are also
+reachable from worker processes at the firewall layer. Verify the policy
+with test guests and check counters before enrolling users.
 
 ```bash
-sudo nft delete table inet devbox_kvm_gateway_edge
+sudo nft --check --file deploy/gateway-egress.nft
+sudo nft --file deploy/gateway-egress.nft
+sudo nft list table inet devbox_kvm_gateway_egress
 ```
 
-No firewall rules are automatically installed by the gateway or Compose.
+Container traffic uses different network paths. Enforce an equivalent policy
+on the container network and its resolver, including forwarding and access
+to host services. The host output rule for a package user cannot cover those paths.
 
 ## Verify the deployed path
 

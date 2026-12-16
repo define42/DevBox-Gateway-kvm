@@ -94,15 +94,15 @@ and sign in with a passkey.
 
 If a user loses all keys or an administrator misses an enrollment window,
 follow the [account recovery procedure](gateway.md#key-management-and-recovery).
-A trusted host operator must independently verify the user's identity and
-shut down the desktops first. Replace `administrator` with the affected
-username. This revokes all previous keys and enrollment codes for that account.
+Verify the user's identity independently. Run the following command from a
+trusted host console, replacing `administrator` with the affected username.
 
 ```bash
-sudo systemctl stop devbox-kvm
-sudo -u devbox-kvm devbox-kvm accounts recover -data-dir /var/lib/devbox-kvm -user administrator
-sudo systemctl start devbox-kvm
+sudo -u devbox-kvm devbox-kvm accounts recover -online -data-dir /var/lib/devbox-kvm -user administrator
 ```
+
+This revokes that account's previous keys, codes and sessions while keeping
+other desktops running. Omit `-online` only when the gateway is stopped.
 
 Give the one-time code privately to the verified user for enrollment within
 ten minutes.
@@ -141,7 +141,10 @@ memory and per-VM limits are still checked when each desktop starts.
 
 ## Host firewall
 
-At service startup, a root helper opens the TCP port configured in `LISTEN_ADDR`
+Automatic firewall changes default to **off**. Configure [edge protection](edge-rate-limiting.md)
+for both protocols and every exposed address before allowing external traffic.
+Existing firewall rules are left intact. With `FIREWALL_MANAGE=true`, the root
+helper opens the TCP port configured in `LISTEN_ADDR` at service startup
 in active firewalld and UFW installations. Loopback listeners need no inbound
 rule. The helper never starts or enables a disabled firewall. If neither manager
 is active, startup logs a warning and continues; configure any other host or
@@ -186,12 +189,14 @@ allowing port 443 without running the gateway as root. Managed VM workers
 guests. Upgrades preserve your environment configuration; select port 443
 explicitly when moving an existing installation from port 8443.
 
+The service supports [per-worker CPU and I/O controls](configuration.md#worker-cpu-and-io-limits)
+through `VM_CPU_QUOTA_PERCENT` and `VM_IO_MAX`.
 The service supplies `VM_CGROUP_ROOT` automatically; leave it out of the
 configuration file. Keep the packaged state path unless you also update the
 systemd filesystem permissions. See [state and shutdown](gateway.md#state-networking-and-shutdown)
 for the image, disk, firmware, and credential files stored there.
 
-For upgrades of a FIDO2 installation, verify the new download, shut down
+**Planned offline upgrade.** Verify the new download, shut down
 desktops, stop the service and back up the entire state directory including
 `accounts.db` before replacing the package. The upgrade steps below assume
 [account schema version 2](gateway.md#account-database-compatibility).
@@ -208,12 +213,16 @@ sudo apt install ./devbox-kvm_*.deb
 sudo systemctl start devbox-kvm
 ```
 
-The package also stops an active gateway before replacing its executable, so an
-old gateway cannot start workers from the new binary. Existing configuration,
-state, and the service's enabled setting are preserved. Upgrades reload
-systemd's unit configuration but leave the service stopped until an operator
-starts it; this also applies to unattended upgrades. Saved desktops load as
-stopped and can be started again from the dashboard.
+**Upgrades while running.** Once this release is installed, package updates
+leave the active gateway and desktops running on the current executable.
+Workers use the same executable as their parent even after package replacement.
+An earlier package without this support requires a planned stop before
+installation. If the gateway is already stopped, installation leaves it stopped.
+
+The new version and any security fixes take effect on service restart. Schedule
+a maintenance window, back up stopped desktops and restart promptly. Check
+the running version and restart saved desktops from the dashboard. Configure
+external package hooks such as automatic service restarters accordingly.
 Package removal stops the service and retains its state and service account;
 remove persistent data separately only when it is no longer needed.
 

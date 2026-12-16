@@ -9,7 +9,7 @@ import (
 func TestVMLaunchCgroupResidentAnon(t *testing.T) {
 	t.Parallel()
 	system := newFakeVMCgroupSystem()
-	group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+	group, err := WorkerLimits{}.prepare(system, "/delegated", testCgroupVMID, 768<<20)
 	if err != nil {
 		t.Fatal(err)
 	}

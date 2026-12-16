@@ -27,6 +27,8 @@ func TestNewSettingsDefaults(t *testing.T) {
 		config.GATEWAY_VM_PROFILING:       "false",
 		config.VM_KEYBOARD:                "us",
 		config.VM_VCPU_COUNT:              "2",
+		config.VM_CPU_QUOTA_PERCENT:       "0",
+		config.VM_IO_MAX:                  "",
 		config.VM_MEMORY_MIB:              "4096",
 		config.VM_MEMORY_BUDGET_MIB:       "0",
 		config.VM_MEMORY_OVERHEAD_MIB:     "512",

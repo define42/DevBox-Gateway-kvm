@@ -1,0 +1,75 @@
+
+# Replace only this dedicated table, in the same transaction as creation.
+destroy table inet devbox_kvm_gateway_edge
+
+table inet devbox_kvm_gateway_edge {
+    set syn_ipv4 {
+        type ipv4_addr
+        flags dynamic,timeout
+        timeout 1m
+        gc-interval 10s
+        size 32768
+    }
+
+    set syn_ipv6 {
+        type ipv6_addr
+        flags dynamic,timeout
+        timeout 1m
+        gc-interval 10s
+        size 32768
+    }
+
+    chain gateway_global {
+        limit rate over $gateway_global_rate/second burst $gateway_global_burst packets counter drop
+        counter return
+    }
+
+    chain gateway_syn {
+        # Only admitted sources reach the shared budget. Failed inserts fall through.
+        meta nfproto ipv4 update @syn_ipv4 { ip saddr limit rate $gateway_source_rate/second burst $gateway_source_burst packets } counter goto gateway_global
+        meta nfproto ipv6 update @syn_ipv6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate $gateway_source_rate/second burst $gateway_source_burst packets } counter goto gateway_global
+        counter drop
+    }
+
+    chain prerouting {
+        # Before conntrack (-200) and Docker's destination NAT (-100).
+        type filter hook prerouting priority -300; policy accept;
+
+        iifname $gateway_interface ip daddr $gateway_ipv4 tcp dport $gateway_port tcp flags & (fin | syn | rst | ack) == syn jump gateway_syn
+        iifname $gateway_interface ip6 daddr $gateway_ipv6 tcp dport $gateway_port tcp flags & (fin | syn | rst | ack) == syn jump gateway_syn
+    }
+
+    # Connection-count sets use conntrack lifetime, without a set timeout.
+    set connections_ipv4 {
+        type ipv4_addr
+        flags dynamic
+        size 32768
+    }
+
+    set connections_ipv6 {
+        type ipv6_addr
+        flags dynamic
+        size 32768
+    }
+
+    chain connections_global {
+        ct count over $gateway_global_connections counter drop
+        counter return
+    }
+
+    chain connections {
+        # Reject untracked SYNs. A successful per-source count skips the final drop.
+        ct state established,related return
+        ct state new meta nfproto ipv4 add @connections_ipv4 { ip saddr ct count $gateway_source_connections } counter goto connections_global
+        ct state new meta nfproto ipv6 add @connections_ipv6 { ip6 saddr & ffff:ffff:ffff:ffff:: ct count $gateway_source_connections } counter goto connections_global
+        counter drop
+    }
+
+    chain tracked {
+        # After conntrack, still before destination NAT. Leave existing sessions alone.
+        type filter hook prerouting priority -150; policy accept;
+
+        iifname $gateway_interface ip daddr $gateway_ipv4 tcp dport $gateway_port tcp flags & (fin | syn | rst | ack) == syn jump connections
+        iifname $gateway_interface ip6 daddr $gateway_ipv6 tcp dport $gateway_port tcp flags & (fin | syn | rst | ack) == syn jump connections
+    }
+}

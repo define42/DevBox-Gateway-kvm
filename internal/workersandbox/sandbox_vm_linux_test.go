@@ -59,7 +59,7 @@ func TestConfinedKVMLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	// #nosec G204 G702 -- Re-exec this test binary with private fixtures created above.
-	cmd := exec.Command(os.Args[0], "-test.run=^TestConfinedKVMHelper$", "--", diskPath, vars, profiles, code)
+	cmd := exec.Command("/proc/self/exe", "-test.run=^TestConfinedKVMHelper$", "--", diskPath, vars, profiles, code)
 	cmd.Env = append(os.Environ(), "DEVBOX_SANDBOX_KVM=launch", "GORACE=atexit_sleep_ms=0")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("confined VM: %v\n%s", err, output)
@@ -88,7 +88,7 @@ func TestConfinedKVMHelper(t *testing.T) {
 	if stage == "launch" {
 		policy := Policy{ReadOnly: []string{paths[3]}, ReadWrite: paths[:2], SocketDir: paths[2], KVM: "/dev/kvm"}
 		env := append(Environment(os.Environ()), "DEVBOX_SANDBOX_KVM=confined", "GORACE=atexit_sleep_ms=0")
-		if err := Exec(os.Args[0], os.Args, env, policy); err != nil {
+		if err := Exec("/proc/self/exe", os.Args, env, policy); err != nil {
 			t.Fatal(err)
 		}
 		t.Fatal("exec returned")

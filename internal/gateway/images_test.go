@@ -276,11 +276,15 @@ func TestImageCatalogCancellationAndInvalidNames(t *testing.T) {
 
 func TestImageCatalogRejectsUnsafeSavedImage(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"image symlink", "metadata symlink", "directory permissions"} {
+	for _, kind := range []string{"image symlink", "metadata symlink", "directory permissions", "truncated", "bad JSON"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			m := newTestManager(t, "graceful")
 			image, err := m.ImportImage(t.Context(), "saved.qcow2", bytes.NewReader(catalogQCOW2("saved")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			vm, err := m.CreateWithImage(t.Context(), "alice", "existing", seedHelperPasswordHash(), image.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -289,6 +293,14 @@ func TestImageCatalogRejectsUnsafeSavedImage(t *testing.T) {
 			}
 			dir := m.imageDirectory(image.ID)
 			switch kind {
+			case "truncated":
+				if err := os.Truncate(filepath.Join(dir, "disk.qcow2"), 32); err != nil {
+					t.Fatal(err)
+				}
+			case "bad JSON":
+				if err := os.WriteFile(filepath.Join(dir, "image.json"), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			case "image symlink", "metadata symlink":
 				name := "disk.qcow2"
 				if kind == "metadata symlink" {
@@ -306,9 +318,23 @@ func TestImageCatalogRejectsUnsafeSavedImage(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if unsafe, err := NewManager(m.config); err == nil {
-				_ = unsafe.Close()
-				t.Fatal("unsafe image catalog accepted")
+			reopened, err := NewManager(m.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			images, err := reopened.Images(t.Context())
+			if err != nil || len(images) != 1 || !images[0].Default {
+				t.Fatalf("healthy template unavailable or unsafe template listed: %+v, %v", images, err)
+			}
+			if _, _, err := reopened.selectedImage(image.ID); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("unsafe template selectable: %v", err)
+			}
+			if _, err := reopened.GetAny(t.Context(), vm.ID); err != nil {
+				t.Fatalf("independent desktop unavailable: %v", err)
+			}
+			if _, err := os.Lstat(dir); err != nil {
+				t.Fatalf("unavailable image removed: %v", err)
 			}
 		})
 	}

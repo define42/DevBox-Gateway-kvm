@@ -26,6 +26,17 @@ func (s *Server) handleRDP(ctx context.Context, raw net.Conn) {
 	attempt := s.rdpDiagnostics.begin()
 	err := s.handleRDPAttempt(ctx, raw, attempt)
 	attempt.finish(err)
+	event := auditEvent{
+		Event: "rdp.login", Outcome: "failure", Peer: clientIP(raw.RemoteAddr().String()),
+		Actor: attempt.subject, Stage: attempt.event.Stage, Attempt: attempt.event.AttemptID, Target: attempt.event.VMID,
+	}
+	if event.Stage == "session_proxy" {
+		event.Event = "rdp.session"
+		if attempt.event.Outcome == "closed" {
+			event.Outcome = "closed"
+		}
+	}
+	s.audit.record(event)
 }
 
 func (s *Server) handleRDPAttempt(ctx context.Context, raw net.Conn, attempt *rdpDiagnosticAttempt) error {
@@ -78,6 +89,7 @@ func (s *Server) handleRDPAttempt(ctx context.Context, raw net.Conn, attempt *rd
 	defer release()
 	owner := sess.owner
 	attempt.owner = owner
+	attempt.subject = sess.subject
 	attempt.event.VMID = vm
 	stopSession := context.AfterFunc(connCtx, func() { _ = raw.Close() })
 	defer stopSession()
@@ -121,6 +133,10 @@ func (s *Server) handleRDPAttempt(ctx context.Context, raw net.Conn, attempt *rd
 		return err
 	}
 	attempt.record("authenticated")
+	s.audit.record(auditEvent{
+		Event: "rdp.login", Outcome: "success", Peer: ip,
+		Actor: sess.subject, Target: vm, Attempt: attempt.event.AttemptID,
+	})
 	cancelSetup()
 	_ = front.SetDeadline(time.Time{})
 	_ = backend.SetDeadline(time.Time{})
@@ -134,7 +150,12 @@ func (s *Server) authenticateRDP(
 	ctx context.Context, ip string, sess browserSession, vm string, credentials rdpCredentials,
 ) error {
 	if ctx.Err() != nil || credentials.Username == "" || len(credentials.Username) > 128 ||
-		credentials.Password == "" || len(credentials.Password) > 1024 || !s.store.allowLogin(ip) {
+		credentials.Password == "" || len(credentials.Password) > 1024 {
+		return ErrAuthentication
+	}
+	if !s.store.allowLogin(ip) {
+		s.audit.count(auditRDPLimit)
+
 		return ErrAuthentication
 	}
 	select {

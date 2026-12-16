@@ -30,8 +30,8 @@ if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
 fi
 
-# Configuration and starting the listener are operator decisions. Upgrades stop
-# the old service before replacing its executable, but never start it for you.
+# Leave service activation to the operator. A live upgrade keeps its current
+# gateway and workers until the operator restarts the service.
 printf '%s\n' 'DevBox installed. Configure /etc/devbox-kvm/devbox-kvm.env.' \
     'For first-time FIDO2 enrollment, follow the accounts init instructions in that file.' \
     'Start the configured gateway with systemctl enable --now devbox-kvm.service.'

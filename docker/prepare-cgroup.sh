@@ -23,6 +23,17 @@ fi
 printf '+memory +pids\n' > "$service/cgroup.subtree_control"
 mkdir -p -- "$workers"
 printf '+memory +pids\n' > "$workers/cgroup.subtree_control"
+# This host service has no access to the gateway's Compose settings. Delegate
+# optional controllers where supported. The gateway rejects a configured limit
+# if its controller could not be delegated.
+for controller in cpu io; do
+    if grep -qw "$controller" "$service/cgroup.controllers"; then
+        if ! printf '+%s\n' "$controller" > "$service/cgroup.subtree_control" ||
+            ! printf '+%s\n' "$controller" > "$workers/cgroup.subtree_control"; then
+            printf 'Optional VM controller %s could not be delegated.\n' "$controller" >&2
+        fi
+    fi
+done
 chown 10001:10001 "$workers"
 chmod 0700 "$workers"
 if [ ! -e "$workers/cgroup.kill" ]; then

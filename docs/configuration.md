@@ -58,6 +58,8 @@ path selected by `GATEWAY_STORAGE_PATH`, which defaults to
 | `GATEWAY_VM_PROFILING` | `false` | `-vm-profiling` | Enable private Unix sockets for bounded administrator CPU profiles. Compose defaults to `true`; no public profiling port is opened. |
 | `VM_KEYBOARD` | `us` | `-keyboard` | Keyboard layout provisioned in new guests. |
 | `VM_VCPU_COUNT` | `2` | `-cpus` | vCPUs per desktop, from 1 to 64. |
+| `VM_CPU_QUOTA_PERCENT` | `0` | `-vm-cpu-quota-percent` | Per-worker CPU budget from 1 to 6400 percent of one CPU. Zero leaves the parent policy in effect. |
+| `VM_IO_MAX` | Empty | `-vm-io-max` | Per-worker block I/O limits on up to 16 devices. See [CPU and I/O limits](#worker-cpu-and-io-limits). |
 | `VM_MEMORY_MIB` | `4096` | `-memory` | MiB per desktop, from 256 to 1048576. |
 | `VM_MEMORY_BUDGET_MIB` | `0` | `-memory-budget` | Maximum MiB reserved for running desktops, including per-worker overhead; 0 selects automatic capacity. An explicit value can lower that budget. |
 | `VM_MEMORY_OVERHEAD_MIB` | `512` | `-memory-overhead` | Host-memory allowance above guest RAM in each worker's reservation and hard cgroup limit, from 64 to 16384 MiB. |
@@ -159,6 +161,46 @@ operator recovers the subtree and restarts it. An empty or invalid
 `VM_CGROUP_ROOT` fails gateway startup. A kernel or runtime policy may still deny
 the clone-time `clone3` attachment after these checks pass, in which case that VM
 start is refused.
+
+### Worker CPU and I/O limits
+
+The default configuration leaves CPU time and block I/O to the host. For a
+shared host, budget for all `MAX_RUNNING_VMS` workers plus the gateway and
+host services. The following example permits each worker to use 1.5 CPUs
+on average, read at 100 MiB/s and write at 50 MiB/s on device `8:0`. It
+also limits write operations to 500 per second on that device.
+
+```dotenv
+VM_CPU_QUOTA_PERCENT=150
+VM_IO_MAX="8:0 rbps=104857600 wbps=52428800 wiops=500"
+```
+
+`cpu.max` applies a 100 ms period to the entire worker, including vCPU,
+network and graphics threads. Guest topology still comes from
+`VM_VCPU_COUNT`. A low quota can delay guest boot and RDP updates.
+
+Replace `8:0` with the host block device actually handling worker I/O.
+Identify candidates with `lsblk -o NAME,MAJ:MIN,TYPE,MOUNTPOINTS` and
+verify the device in the worker's `io.stat` during representative disk
+activity. Recheck after host storage changes. Specify one or more positive
+integers in decimal per device. `rbps` and `wbps` measure bytes per second,
+`riops` and `wiops` measure operations per second. Separate devices with a
+comma, for example `8:0 rbps=104857600,259:0 wbps=52428800`. Unlisted devices
+and directions inherit host policy. Verify throughput on the deployed
+storage stack, especially for stacked devices, network storage and buffered
+writes. See [Linux cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html#io).
+
+With either limit enabled, the corresponding `cpu` or `io` controller must
+also appear in `cgroup.controllers` and `cgroup.subtree_control` at startup.
+The packaged service delegates the requested controllers. The supplied
+Docker helper delegates available controllers. Update the installed units
+and restart the delegation service with the gateway stopped after an upgrade.
+Every VM launch writes and verifies the requested limits before cloning
+the worker. Invalid settings prevent startup. Unavailable device controls
+or a readback mismatch prevent the VM from starting. Restart the gateway
+and start new workers to apply changes.
+
+### Disk limits
 
 `VM_DISK_MAX_SIZE`, `VM_DISK_BUDGET` and `STORAGE_MIN_FREE` accept a positive
 integer in bytes, optionally followed by `B`, `KB`, `MB`, `GB`, `TB`, `KiB`,

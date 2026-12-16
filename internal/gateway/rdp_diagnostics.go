@@ -49,9 +49,10 @@ type rdpDiagnosticLog struct {
 }
 
 type rdpDiagnosticAttempt struct {
-	log   *rdpDiagnosticLog
-	owner string
-	event rdpDiagnosticEvent
+	log     *rdpDiagnosticLog
+	owner   string
+	subject string
+	event   rdpDiagnosticEvent
 }
 
 func (l *rdpDiagnosticLog) begin() *rdpDiagnosticAttempt {

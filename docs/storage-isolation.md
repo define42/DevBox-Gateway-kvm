@@ -43,6 +43,12 @@ credit. Once the gateway finishes writing a file, its reservation ends and
 the filesystem's free-space reading accounts for it. The 4 MiB staging
 allowance stays reserved until the import finishes.
 
+For Btrfs, both admission checks use the filesystem UUID from
+[`BTRFS_IOC_FS_INFO`](https://btrfs.readthedocs.io/en/latest/btrfs-ioctl.html#btrfs-ioc-fs-info).
+Separate subvolumes on the same filesystem share the reservation budget. If
+either Btrfs UUID is unavailable, the gateway conservatively combines their
+reservations. This can reduce the admitted capacity for independent pools.
+
 ## Recovery
 
 - **HTTP 507** indicates a budget or capacity shortfall, a full filesystem or a

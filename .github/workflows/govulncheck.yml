@@ -1,8 +1,10 @@
 name: govulncheck
 
 on:
+  workflow_call:
   push:
-    branches: [ "**" ]
+    # Main runs this workflow through CI so publishing waits for the result.
+    branches-ignore: [ main ]
   pull_request:
     branches: [ "**" ]
   schedule:

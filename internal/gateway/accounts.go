@@ -473,8 +473,8 @@ func (a *Accounts) ReplaceInvitation(ctx context.Context, actor Account, id stri
 	return code, nil
 }
 
-// RecoverLocal is exclusively for the offline accounts command. Its caller
-// must hold the same exclusive state-directory lock as the gateway.
+// RecoverLocal requires the exclusive state lock and a local console request.
+// A running gateway must also revoke the account's live sessions.
 func (a *Accounts) RecoverLocal(ctx context.Context, id string) (string, error) {
 	var code string
 	err := a.write(ctx, func(tx *sql.Tx) error {

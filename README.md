@@ -19,7 +19,8 @@ stores state in `/var/lib/devbox-kvm`; a source build defaults to
 [environment configuration reference](docs/configuration.md), following
 DevBox-Gateway's centralized `config.go` design.
 
-**Ready for production use at test scale.**
+Before opening the shared HTTPS and RDP port, work through the
+[deployment and recovery checklist](docs/production.md).
 
 ```mermaid
 flowchart LR
@@ -182,7 +183,8 @@ and follow the prompts to register a primary and backup credential. Select
 **Sign in with a passkey**. Invite users from **Security**.
 Each user should register a spare passkey. If all keys are lost, a trusted
 host operator must [recover the account](docs/gateway.md#key-management-and-recovery)
-with the gateway stopped. Web administrators cannot recover enrolled accounts.
+using the local console. Add `-online` for a running gateway. Web administrators
+cannot recover enrolled accounts.
 
 1. Sign in as `administrator`, open **Admin → Base Images**, and upload a
    compatible `.qcow2` or `.qcow2.zst` desktop image. The gateway validates
@@ -444,7 +446,7 @@ and Sauron integrations have not been migrated.
 | `devbox-kvm boot` | Run one guest directly for development with a serial console. |
 | `devbox-kvm seed` | Create a NoCloud seed ISO for a cloud-init-enabled guest. |
 | `devbox-kvm probe` | Inspect host KVM capabilities and CPUID information. |
-| `devbox-kvm accounts` | Initialize the first administrator or recover an account while the service is stopped. |
+| `devbox-kvm accounts` | Initialize the first administrator offline or recover an account locally with the gateway running or stopped. |
 
 Run `./devbox-kvm serve -help`, `./devbox-kvm boot -help`, or `./devbox-kvm seed -help` for the
 current flags. `serve` reads configuration from environment variables; explicit

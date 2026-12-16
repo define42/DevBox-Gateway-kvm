@@ -54,10 +54,16 @@ This is additional containment, not a claim that a compromised worker has no
 host attack surface. It retains access to KVM, assigned device ioctls, permitted
 libraries, its own VM state and outbound TCP/UDP sockets. The destination policy
 is enforced by the userspace forwarder; arbitrary code execution in the worker
-could bypass that policy. Deploy host firewall rules if egress restrictions must
-survive a worker compromise. KVM and the Linux kernel remain trusted. Landlock does not hide all filesystem metadata like a mount namespace.
-There is no new per-worker CPU quota; the memory, descriptor and task limits do
-not prevent a worker from consuming its available CPU time.
+could bypass that policy. Deploy [host firewall rules](edge-rate-limiting.md#restrict-outbound-access)
+if egress restrictions must survive a worker compromise. KVM and the Linux
+kernel remain trusted. Landlock does not hide all filesystem metadata like a
+mount namespace.
+
+Configure [per-worker CPU and block I/O limits](configuration.md#worker-cpu-and-io-limits)
+with `VM_CPU_QUOTA_PERCENT` and `VM_IO_MAX` on shared hosts. These limits
+are optional and require delegation of the corresponding `cpu` and `io`
+controllers. The gateway validates requested controls before each worker
+starts. Allow host capacity for the gateway and every running worker.
 
 ## Validation
 

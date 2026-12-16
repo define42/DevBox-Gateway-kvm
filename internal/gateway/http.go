@@ -334,11 +334,14 @@ func (s *Server) dashboardData(r *http.Request, sess browserSession) (pageData, 
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	key, _, ok := s.requireSession(w, r)
+	key, sess, ok := s.requireSession(w, r)
 	if !ok {
 		return
 	}
 	s.store.revoke(key)
+	s.audit.record(auditEvent{
+		Event: "session.logout", Outcome: "success", Actor: sess.subject, Peer: clientIP(r.RemoteAddr),
+	})
 	http.SetCookie(
 		w,
 		&http.Cookie{

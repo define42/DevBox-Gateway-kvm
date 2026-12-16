@@ -173,7 +173,7 @@ jobs:
         go test -race ./internal/audio
         go test -race ./internal/rdp/...
         go test -race ./internal/virtio ./internal/vmm -run 'Test(RDP|GPU|MultiDisplay|Audio|Sound|Modern|Framebuffer|SerialMirror|Blk)'
-        go test -race -tags=integration -count=1 ./internal/virtio -run '^TestRDPDisplayAudio'
+        go test -race -tags=integration -count=1 ./internal/virtio -run '^TestRDPDisplay(Audio|Reconnect)'
 
   test-windows-rdp-harness:
     name: Check Windows RDP test harness (offline)
@@ -255,6 +255,11 @@ jobs:
       run: bash packaging/scripts-test.sh
     - name: Test native firewall integration
       run: bash packaging/firewall-test.sh
+    - name: Check ingress and egress rules in a private network namespace
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y nftables
+        sudo unshare --net python3 deploy/test-edge.py --check
     - name: Test cgroup access and privileged-port binding under the packaged systemd sandbox
       run: sudo bash packaging/systemd-test.sh
     - name: Validate GoReleaser configuration
@@ -274,9 +279,23 @@ jobs:
     - name: Verify native packages and release assets
       run: bash .github/scripts/package-check.sh dist
 
+  govulncheck:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/govulncheck.yml
+
   release:
     runs-on: ubuntu-24.04
-    needs: [test, test-dashboard, test-avc, release-check]
+    needs:
+      - test
+      - test-dashboard
+      - test-avc
+      - test-windows-rdp-harness
+      - test-windows-rdp
+      - test-windows-mstsc
+      - govulncheck
+      - release-check
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     timeout-minutes: 45
     permissions:

@@ -22,8 +22,8 @@ not establish that a desktop was displayed.
 
 Regular CI runs the separate [live loopback test](windows-rdp-ci.md) on
 `windows-2022`, as well as an explicitly offline harness check. Neither needs
-gateway credentials or contacts external targets. Release dependencies are
-unchanged; only this manual gateway workflow contacts configured test targets.
+gateway credentials or contacts external targets. Publishing requires those
+checks. Only this manual gateway workflow contacts configured test targets.
 The live harness explicitly uses a 1024 × 768 window and supplies credentials
 programmatically instead of exercising the downloaded profile's password dialog.
 
@@ -108,9 +108,9 @@ gateway should reject the fixture. Keep production hardware policy intact.
 Prepare Chrome and Node.js 20+ on a trusted machine. Run the following in
 Bash from the checkout, choosing a new output file outside the checkout for
 each target. Before entering the code, have the trusted host operator verify
-the test operator's identity, shut down the desktops and perform
-[offline recovery](gateway.md#key-management-and-recovery) for the dedicated
-account. The host operator must restart the gateway and deliver the code
+the test operator's identity and perform
+[online or offline recovery](gateway.md#key-management-and-recovery) for the
+dedicated account. Restart the gateway if it was stopped. Deliver the code
 directly to the test operator in private. Enroll within ten minutes.
 Recovery revokes the prior keys and preserves the VM and its RDP password.
 
@@ -126,9 +126,9 @@ unset RDP_TEST_INVITE
 
 Save the complete JSON file as the corresponding protected environment secret
 below. Remove the local file after transfer. Repeat for the bitmap gateway.
-After recovery, use the **Admin** dashboard to start both VMs and allow the
+After recovery, use the **Admin** dashboard to start any stopped VMs and allow the
 kiosk sessions to load. Keep other viewers disconnected during CI.
-For later manual maintenance, repeat offline recovery, enroll a regular
+For later manual maintenance, repeat recovery, enroll a regular
 passkey and complete maintenance. Repeat the procedure above to re-enroll
 the fixture and replace the saved secret.
 The workflow serializes runs so each newly created virtual authenticator can

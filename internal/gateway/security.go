@@ -203,6 +203,12 @@ func (s *Server) securityAction(w http.ResponseWriter, r *http.Request) {
 	if action != "invite" && action != "replace-invitation" {
 		s.store.revokeAccount(target)
 	}
+	if action == "invite" {
+		target = r.PostForm.Get("username")
+	}
+	s.audit.record(auditEvent{
+		Event: "account." + action, Outcome: "success", Peer: clientIP(r.RemoteAddr), Actor: sess.subject, Target: target,
+	})
 	webAuthnReply(w, http.StatusOK, webAuthnResult{OK: true, Code: code})
 }
 
@@ -240,5 +246,8 @@ func (s *Server) resetDesktopPassword(w http.ResponseWriter, r *http.Request, ke
 		return
 	}
 	s.store.disconnectVM(vm.ID)
+	s.audit.record(auditEvent{
+		Event: "account.reset-rdp", Outcome: "success", Peer: clientIP(r.RemoteAddr), Actor: sess.subject, Target: vm.ID,
+	})
 	webAuthnReply(w, http.StatusOK, webAuthnResult{OK: true})
 }

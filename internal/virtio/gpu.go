@@ -234,7 +234,13 @@ func (g *GPU) SetDisplaySize(width, height int) error {
 	if g.closed {
 		return io.ErrClosedPipe
 	}
-	if g.width == uint32(width) && g.height == uint32(height) {
+	// After a disconnect, ask the driver to refresh a still-active scanout.
+	// Replaying resource memory here could reveal pre-lock or unflushed pixels.
+	var repaint bool
+	if display, ok := g.display.(interface{ takeRepaintRequest() bool }); ok {
+		repaint = display.takeRepaintRequest() && g.scanout[0] != 0
+	}
+	if g.width == uint32(width) && g.height == uint32(height) && !repaint {
 		return nil
 	}
 	g.width, g.height = uint32(width), uint32(height)

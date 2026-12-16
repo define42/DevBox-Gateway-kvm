@@ -118,6 +118,9 @@ func (s *Server) adminVMAction(w http.ResponseWriter, r *http.Request) {
 	}
 	// #nosec G706 -- %q escapes every untrusted log field, including control characters.
 	log.Printf("gateway admin action: user=%q action=%q vm=%q owner=%q", sess.owner, action, vm.ID, vm.Owner)
+	s.audit.record(auditEvent{
+		Event: "admin.vm." + action, Outcome: "success", Peer: clientIP(r.RemoteAddr), Actor: sess.subject, Target: vm.ID,
+	})
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
@@ -139,6 +142,10 @@ func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
 	}
 	// #nosec G706 -- %q quotes and escapes the image ID; it cannot add log records.
 	log.Printf("gateway admin action: user=%q action=delete-image image=%q", sess.owner, r.PathValue("id"))
+	s.audit.record(auditEvent{
+		Event: "admin.image.delete", Outcome: "success", Peer: clientIP(r.RemoteAddr),
+		Actor: sess.subject, Target: r.PathValue("id"),
+	})
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
@@ -242,6 +249,10 @@ func (s *Server) uploadImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("gateway admin action: user=%q action=upload-image image=%q", sess.owner, image.ID)
+	s.audit.record(auditEvent{
+		Event: "admin.image.upload", Outcome: "success", Peer: clientIP(r.RemoteAddr),
+		Actor: sess.subject, Target: image.ID,
+	})
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 

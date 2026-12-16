@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -103,17 +104,24 @@ func (m *Manager) loadImages() error {
 	for _, entry := range entries {
 		if id, staging := strings.CutPrefix(entry.Name(), ".importing-"); staging && validID(id) {
 			// The exclusive manager lock means this is an interrupted upload.
-			if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
-				return err
+			path := filepath.Join(root, entry.Name())
+			if err := checkPrivateDirectory(path); err != nil {
+				log.Printf("gateway image cleanup skipped: image=%q error=%q", id, err)
+			} else if err := os.RemoveAll(path); err != nil {
+				log.Printf("gateway image cleanup pending: image=%q error=%q", id, err)
 			}
 
 			continue
 		}
 		if !entry.IsDir() || !validID(entry.Name()) {
-			return fmt.Errorf("unexpected image catalog entry: %w", ErrInvalid)
+			log.Printf("gateway ignored unexpected image catalog entry %q", entry.Name())
+
+			continue
 		}
 		if err := m.loadImage(entry.Name()); err != nil {
-			return err
+			// Publish only fully validated templates. Existing desktops have
+			// independent disks. Leave rejected files in place for offline repair.
+			log.Printf("gateway image unavailable: image=%q error=%q", entry.Name(), err)
 		}
 	}
 

@@ -26,6 +26,7 @@ type Server struct {
 	verifyRDP      func(context.Context, browserSession, string, rdpCredentials) error
 	tls            *tls.Config
 	store          sessionStore
+	audit          *auditLog
 	rdpDiagnostics rdpDiagnosticLog
 	authSlots      chan struct{}
 	served         atomic.Bool
@@ -162,7 +163,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	return s.serve(ctx, ln)
 }
 
-func (s *Server) serve(ctx context.Context, ln net.Listener) error {
+func (s *Server) serve(ctx context.Context, ln net.Listener) (serveErr error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.mu.Lock()
@@ -176,6 +177,21 @@ func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 			return err
 		}
 	}
+	if err := s.startAudit(); err != nil {
+		_ = ln.Close()
+
+		return err
+	}
+	if s.audit != nil {
+		defer func() { serveErr = errors.Join(serveErr, s.audit.close()) }()
+	}
+	stopRecovery, err := s.startRecovery(ctx)
+	if err != nil {
+		_ = ln.Close()
+
+		return err
+	}
+	defer stopRecovery()
 	https := &channelListener{addr: ln.Addr(), incoming: make(chan net.Conn), done: make(chan struct{})}
 	httpServer := &http.Server{
 		Handler:           s.routes(),
@@ -265,6 +281,7 @@ func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 		}
 		conn := s.admitConnection(ctx, raw)
 		if conn == nil {
+			s.audit.count(auditAdmission)
 			_ = raw.Close()
 
 			continue

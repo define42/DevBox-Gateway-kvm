@@ -161,6 +161,7 @@ type RDPDisplay struct {
 	pointerInputMu sync.Mutex
 
 	lockOnDisconnect bool
+	repaintOnConnect atomic.Bool
 }
 
 // NewRDPDisplayWithConfig enables AVC420 for capable clients when H264 is set.
@@ -277,6 +278,12 @@ func (d *RDPDisplay) SetResizeHandler(resize func(int, int) error) {
 	if d.viewer != nil {
 		d.resizeGuestLocked(d.viewer)
 	}
+}
+
+// A disconnect clears our published pixels even if the guest keeps the
+// current scanout. Consume this once in the next GPU mode request.
+func (d *RDPDisplay) takeRepaintRequest() bool {
+	return d.repaintOnConnect.Swap(false)
 }
 
 func (d *RDPDisplay) addResizeViewer(session *rdp.Session) {
@@ -507,6 +514,7 @@ func (d *RDPDisplay) serveConn(conn net.Conn, trace *rdpBackendTrace) (serveErr 
 			// Best effort only. Release held modifiers first, then send Super+L
 			// before the next viewer can take over the virtual keyboard.
 			d.BlankScreen()
+			d.repaintOnConnect.Store(true)
 			const leftSuper = 0xffeb
 			d.sendKeyEvent(true, leftSuper)
 			d.sendKeyEvent(true, 'l')

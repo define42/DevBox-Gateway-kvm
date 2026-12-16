@@ -50,9 +50,8 @@ To rerun the same live test manually, in **Actions**, select
 No test target needs to be provisioned or prepared. The workflow starts a fresh
 local test server for each mode and cleans up its process and temporary
 certificate trust afterward. Automatic and manual runs share the same workflow
-implementation at the tested commit; CI does not substitute self-tests for the
-live connection. Release-job dependencies are unchanged: a live-test failure
-fails CI, but does not currently block the separate release job from publishing.
+implementation at the tested commit. Publishing requires the harness check,
+both live Windows compatibility jobs and `govulncheck` to pass.
 
 These runner labels select Windows Server images, not an exact reproduction of
 a Windows 11 workstation. See GitHub's

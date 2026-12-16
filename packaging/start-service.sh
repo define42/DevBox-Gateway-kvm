@@ -1,4 +1,5 @@
 #!/bin/sh
+# devbox-kvm: pinned-worker-exec-v1
 # systemd runs this launcher as the unprivileged gateway user, in its supervisor
 # subgroup. All filesystem writes below stay within this service's delegation.
 set -eu
@@ -39,14 +40,22 @@ if [ -d "$workers" ] && ! grep -qx 'populated 0' "$workers/cgroup.events"; then
     fail 'cannot confirm the VM subtree is empty; stop the service and check workers/cgroup.events before retrying.'
 fi
 
-printf '+memory +pids\n' > "$service/cgroup.subtree_control" ||
-    fail 'cannot enable memory and pids controllers; check Delegate=memory pids and the service cgroup permissions.'
+# Never interpolate operator-provided values into a control file.
+controllers='+memory +pids'
+if [ "${VM_CPU_QUOTA_PERCENT:-0}" != 0 ]; then
+    controllers="$controllers +cpu"
+fi
+if [ -n "${VM_IO_MAX:-}" ]; then
+    controllers="$controllers +io"
+fi
+printf '%s\n' "$controllers" > "$service/cgroup.subtree_control" ||
+    fail "cannot enable memory and pids or requested worker controllers ($controllers). Check systemd delegation."
 mkdir -p -- "$workers" ||
     fail 'cannot create the VM cgroup; check the service cgroup delegation and permissions.'
 chmod 0700 "$workers" ||
     fail 'cannot restrict access to the VM cgroup; check its ownership and permissions.'
-printf '+memory +pids\n' > "$workers/cgroup.subtree_control" ||
-    fail 'cannot delegate memory and pids to VM workers; check the workers cgroup controllers and permissions.'
+printf '%s\n' "$controllers" > "$workers/cgroup.subtree_control" ||
+    fail "cannot delegate memory and pids or requested worker controllers ($controllers). Check cgroup permissions."
 if [ ! -w "$workers/cgroup.kill" ]; then
     fail 'writable cgroup.kill is required (Linux 5.14+).'
 fi

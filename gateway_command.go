@@ -23,7 +23,7 @@ import (
 var errCommandUsage = errors.New("invalid command arguments")
 
 func runServe(ctx context.Context, args []string, output io.Writer) error {
-	return runServeWithHostCheck(ctx, args, output, checkServeHost)
+	return runServeWithHostCheck(ctx, args, output, nil)
 }
 
 func runServeWithHostCheck(
@@ -34,6 +34,9 @@ func runServeWithHostCheck(
 		return err
 	}
 	// Refuse unsupported hosts before creating state or starting TLS maintenance.
+	if checkHost == nil {
+		checkHost = func(root string) error { return checkServeHost(root, options.manager.WorkerLimits) }
+	}
 	if err := checkHost(options.manager.CgroupRoot); err != nil {
 		return err
 	}
@@ -105,9 +108,17 @@ func readServeOptions(args []string, output io.Writer) (serveOptions, error) {
 		{name: "storage-min-free", key: config.STORAGE_MIN_FREE, target: &options.manager.MinFreeBytes},
 	}
 	bindServeFlags(flags, s, &options, sizes)
+	cpuQuota := flags.String("vm-cpu-quota-percent", s.Get(config.VM_CPU_QUOTA_PERCENT),
+		s.Description(config.VM_CPU_QUOTA_PERCENT)+" [VM_CPU_QUOTA_PERCENT]")
+	ioMax := flags.String("vm-io-max", s.Get(config.VM_IO_MAX), s.Description(config.VM_IO_MAX)+" [VM_IO_MAX]")
 	if err := parseCommand(flags, args); err != nil {
 		return serveOptions{}, err
 	}
+	limits, err := gateway.ParseWorkerLimits(*cpuQuota, *ioMax)
+	if err != nil {
+		return serveOptions{}, fmt.Errorf("worker resource limits: %s: %w", err.Error(), errCommandUsage)
+	}
+	options.manager.WorkerLimits = limits
 	for _, size := range sizes {
 		if size.key != config.VM_DISK_MAX_SIZE && size.raw == "auto" {
 			continue

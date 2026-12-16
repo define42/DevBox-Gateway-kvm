@@ -96,7 +96,9 @@ func startTestBackendWithProtocolCheck(
 	return Endpoint{Address: address, ServerName: "backend.test", CertificatePEM: certPEM}
 }
 
-func startGatewayForTest(t *testing.T, endpoint Endpoint) (*Server, *webBackend, []byte, string, browserSession) {
+func startGatewayForTest(
+	t *testing.T, endpoint Endpoint, audit ...*auditLog,
+) (*Server, *webBackend, []byte, string, browserSession) {
 	t.Helper()
 
 	return startGatewayWithAuthenticator(t, endpoint, testAuthenticator(
@@ -107,11 +109,11 @@ func startGatewayForTest(t *testing.T, endpoint Endpoint) (*Server, *webBackend,
 
 			return "", ErrAuthentication
 		},
-	))
+	), audit...)
 }
 
 func startGatewayWithAuthenticator(
-	t *testing.T, endpoint Endpoint, authenticator testAuthenticator,
+	t *testing.T, endpoint Endpoint, authenticator testAuthenticator, audit ...*auditLog,
 ) (*Server, *webBackend, []byte, string, browserSession) {
 	t.Helper()
 	_, certPEM, certFile, keyFile := testTLSIdentity(t, "gateway.test")
@@ -128,6 +130,9 @@ func startGatewayWithAuthenticator(
 	)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(audit) != 0 {
+		s.audit = audit[0]
 	}
 	s.verifyRDP = func(ctx context.Context, sess browserSession, _ string, c rdpCredentials) error {
 		name, err := authenticator(ctx, c.Username, c.Password)

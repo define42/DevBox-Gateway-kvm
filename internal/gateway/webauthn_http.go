@@ -49,6 +49,16 @@ func webAuthnError(w http.ResponseWriter, status int, message string) {
 // Reject simple cross-site form posts. The outer HTTP handler also verifies
 // Host and Origin. Each response is tied to a short-lived HttpOnly cookie.
 func (s *Server) webAuthnRequest(w http.ResponseWriter, r *http.Request) {
+	audit := auditEvent{Event: "webauthn", Peer: clientIP(r.RemoteAddr), Stage: "begin", Outcome: "failure"}
+	if r.URL.Path == "/auth/finish" {
+		audit.Stage = "finish"
+	}
+	defer func() {
+		// Issuing a challenge alone does not establish an identity.
+		if audit.Stage == "finish" || audit.Outcome != "success" {
+			s.audit.record(audit)
+		}
+	}()
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -64,7 +74,6 @@ func (s *Server) webAuthnRequest(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	ip := clientIP(r.RemoteAddr)
 	select {
 	case s.authSlots <- struct{}{}:
 		defer func() { <-s.authSlots }()
@@ -74,11 +83,11 @@ func (s *Server) webAuthnRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/auth/begin" {
-		s.beginWebAuthn(w, r, body, ip)
+		s.beginWebAuthn(w, r, body, &audit)
 
 		return
 	}
-	s.finishWebAuthn(w, r, body, ip)
+	s.finishWebAuthn(w, r, body, &audit)
 }
 
 func ceremonyCookieValue(value string, maxAge int) *http.Cookie {
@@ -88,20 +97,26 @@ func ceremonyCookieValue(value string, maxAge int) *http.Cookie {
 	}
 }
 
-func (s *Server) beginWebAuthn(w http.ResponseWriter, r *http.Request, body []byte, ip string) {
+func (s *Server) beginWebAuthn(w http.ResponseWriter, r *http.Request, body []byte, audit *auditEvent) {
 	var request webAuthnRequest
 	if len(body) > 4096 || json.Unmarshal(body, &request) != nil || (request.Action == "enroll") != (request.Code != "") {
 		webAuthnError(w, http.StatusBadRequest, "Select a sign-in or registration action.")
 
 		return
 	}
+	switch request.Action {
+	case "login", "enroll", "add", "verify":
+		audit.Event = "webauthn." + request.Action
+	}
 	key, session, signedIn := s.requestSession(r)
+	audit.Actor = session.subject
 	if signedIn != (request.Action == "add" || request.Action == "verify") {
 		webAuthnError(w, http.StatusUnauthorized, "Reload the page and try again.")
 
 		return
 	}
-	if (signedIn && !s.store.allowWebAuthnCheck(key)) || (!signedIn && !s.store.allowLogin(ip)) {
+	if (signedIn && !s.store.allowWebAuthnCheck(key)) || (!signedIn && !s.store.allowLogin(audit.Peer)) {
+		s.audit.count(auditWebLimit)
 		webAuthnError(w, http.StatusTooManyRequests, "Too many requests. Please wait a minute and try again.")
 
 		return
@@ -120,7 +135,7 @@ func (s *Server) beginWebAuthn(w http.ResponseWriter, r *http.Request, body []by
 		}
 	}
 	ceremony := &webAuthnCeremony{
-		action: request.Action, ip: ip, session: key, subject: session.subject, version: session.version,
+		action: request.Action, ip: audit.Peer, session: key, subject: session.subject, version: session.version,
 		scope: request.verificationScope,
 	}
 	options, err := s.webAuthnOptions(r, ceremony, request.Code)
@@ -136,6 +151,7 @@ func (s *Server) beginWebAuthn(w http.ResponseWriter, r *http.Request, body []by
 		return
 	}
 	http.SetCookie(w, ceremonyCookieValue(raw, int(ceremonyLifetime/time.Second)))
+	audit.Outcome = "success"
 	webAuthnReply(w, http.StatusOK, options)
 }
 
@@ -180,7 +196,7 @@ func (s *Server) webAuthnOptions(r *http.Request, c *webAuthnCeremony, code stri
 	return options, err
 }
 
-func (s *Server) finishWebAuthn(w http.ResponseWriter, r *http.Request, body []byte, ip string) {
+func (s *Server) finishWebAuthn(w http.ResponseWriter, r *http.Request, body []byte, audit *auditEvent) {
 	cookie, err := r.Cookie(ceremonyCookie)
 	if err != nil {
 		webAuthnError(w, http.StatusUnauthorized, "Authentication expired. Please try again.")
@@ -188,18 +204,21 @@ func (s *Server) finishWebAuthn(w http.ResponseWriter, r *http.Request, body []b
 		return
 	}
 	http.SetCookie(w, ceremonyCookieValue("", -1))
-	c := s.fido.take(cookie.Value, ip)
+	c := s.fido.take(cookie.Value, audit.Peer)
 	if c == nil {
 		webAuthnError(w, http.StatusUnauthorized, "Authentication expired. Please try again.")
 
 		return
 	}
+	audit.Event = "webauthn." + c.action
 	result, err := s.validateWebAuthn(w, r, c, body)
+	audit.Actor = c.subject
 	if err != nil {
 		webAuthnError(w, http.StatusUnauthorized, "Unable to verify this security key. Try again with an approved key.")
 
 		return
 	}
+	audit.Outcome = "success"
 	webAuthnReply(w, http.StatusOK, result)
 }
 
@@ -238,6 +257,8 @@ func (s *Server) validateWebAuthn(
 		return webAuthnResult{}, ErrAuthentication
 	}
 	if c.action == "login" {
+		c.subject = account.ID
+
 		return webAuthnResult{OK: true}, s.completeLogin(w, r, account)
 	}
 	nonce, ok := s.markVerified(r, account, c.scope)

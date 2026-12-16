@@ -155,19 +155,29 @@ Keep that access separate from web administration. The operator must verify
 the account holder's identity independently before issuing a code. If the
 account is disabled, have a web administrator re-enable it first.
 
-Shut down desktops and stop the gateway. The recovery command requires an
-exclusive lock on the state directory. As the state owner, use the account's
-permanent username in place of `alice`. For a source installation with the
-default state directory, run the following command.
+For a running gateway, use the local console as the state directory owner.
+Substitute the account's permanent username for `alice`.
+
+```bash
+./devbox-kvm accounts recover -online -data-dir .devbox-kvm-gateway -user alice
+```
+
+The gateway verifies the local peer's UID on a private Unix socket, revokes
+that account's sessions, active RDP connections and pending grants, then
+returns a fresh enrollment code. Other desktops stay running. There is no
+web recovery endpoint. A lost response requires another explicit recovery.
+
+For **offline recovery**, shut down desktops and stop the gateway first.
+The offline command requires the exclusive state lock.
 
 ```bash
 ./devbox-kvm accounts recover -data-dir .devbox-kvm-gateway -user alice
 ```
 
-Restart the gateway. Deliver the printed one-time code privately and directly
+After offline recovery, restart the gateway. Deliver the code privately and directly
 to the verified account holder. They must choose **Register a security key**
-within ten minutes. Administrators must register both keys again. Repeat the
-offline procedure if a recovery code is lost or expires, or if an administrator
+within ten minutes. Administrators must register both keys again. Repeat
+recovery if a code is lost or expires, or if an administrator
 misses either enrollment window. See the [package](packages.md#install-and-configure)
 and [Docker](docker.md#start-the-gateway-with-compose) instructions.
 
@@ -182,7 +192,7 @@ recover a login.
 and `accounts recover` accept only version 2. They reject other versions,
 including version 1, without migrating the database.
 
-Before upgrading, stop the gateway and back up the entire state directory.
+Before activating a new version, stop the gateway and back up the entire state directory.
 Reuse compatible state without running `accounts init` again. If the schema
 is incompatible, keep the old directory intact and run `accounts init` in a
 new, empty state directory. Point `serve` at that same directory and
@@ -352,8 +362,10 @@ worker. Login failures and connection probes do not send keys.
 **Lock Linux before stepping away.** The shortcut is best effort. A dropped
 connection may take time to detect, and the guest can ignore or remap the
 shortcut. The gateway clears its cached display on disconnect and allows
-reconnection without checking whether the guest locked. If the screen is
-blank when you reconnect, press Shift to wake it. Use the Linux password
+reconnection without checking whether the guest locked. On reconnect it
+asks the guest to refresh an active display even at the same resolution.
+The guest controls the repaint. If the screen stays blank, press Shift
+to wake it. Use the Linux password
 to unlock the existing session. If you disconnected while already locked,
 GNOME may have entered the L in the password field. Clear any existing
 characters before typing your password.
@@ -446,7 +458,8 @@ drift in Windows Remote Desktop Connection (`mstsc.exe`).
 The downloaded file requests sound on the client and disables microphone
 capture. Enable local sound in the client. Graphics and input still work if
 the client disables audio or lacks support for the offered format. After an
-upgrade, stop and start existing VMs from the dashboard to apply the change.
+upgrade, restart the gateway and start existing VMs from the dashboard to
+apply the change.
 See [audio requirements and troubleshooting](runtime.md#audio).
 
 The gateway does not support clipboard redirection or microphone capture.
@@ -497,6 +510,14 @@ are installed automatically; adapt and validate them for your deployment, then
 test legitimate browser/RDP access before exposure.
 
 ## Shared base images and administration
+
+At startup the gateway validates each uploaded template separately. If a
+template is damaged, it stays on disk and disappears from the selectable
+catalog. Its ID appears in the service log as `gateway image unavailable`.
+Existing desktops keep their independent disks. Restore the complete template
+directory from a trusted backup while stopped and restart to validate it
+again. Retained files still consume space. The catalog root and any explicit
+`BASE_IMAGE` must remain valid.
 
 Administrators open **Admin** to view all owners' VMs, start or stop them, delete
 stopped VMs, and manage shared base images. The role does not grant access to
@@ -598,6 +619,13 @@ in `PUBLIC_ADDRESS` and keeps the private key in `<state>/gateway.key`.
 Verify the certificate directly on the gateway host and establish trust for
 `gateway.crt` on the client before using the browser or RDP. Keep the private
 key on the server. The gateway refreshes an expired certificate at startup.
+First setup stages both generated files privately and syncs them before
+linking either final name. Restarting after interruption completes publication
+when the remaining staging links prove the identity. The same procedure covers
+the ACME fallback. An unrelated incomplete pair still requires operator repair.
+Keep both files and any `.gateway-init.*` files together during recovery.
+Preserve their hard links when copying or restoring a backup.
+
 Use the same public hostname throughout the life of the WebAuthn database.
 
 Set `CERT_FILE=/path/to/fullchain.pem` and `KEY_FILE=/path/to/key.pem` to use your
@@ -761,6 +789,10 @@ Guest RAM is fixed while running; there is no memory ballooning. Standalone
 `boot` commands are outside both the gateway budget and these managed-worker
 cgroup controls.
 
+Optional `VM_CPU_QUOTA_PERCENT` and `VM_IO_MAX` enforce per-worker CPU
+and block device limits. See [settings and examples](configuration.md#worker-cpu-and-io-limits).
+Use the [deployment checklist](production.md) for network controls and restore checks.
+
 ## State, networking, and shutdown
 
 The gateway requires state directories owned by its host account with no access
@@ -774,6 +806,8 @@ retains the lock until worker cleanup and account database shutdown finish.
 | Path under `DATA_ROOT_DIR` | Contents |
 | --- | --- |
 | `manager.lock` | Exclusive manager lock. |
+| `recovery.sock` | Private host-operator recovery socket while running. |
+| `audit.jsonl`, `audit.jsonl.1` | [Current and previous audit logs](audit.md). |
 | `accounts.db` | SQLite accounts, public credentials, enrollment code digests, account events, VM ownership and RDP password verifiers. |
 | `gateway.crt`, `gateway.key` | Persistent self-signed identity and ACME fallback. |
 | `acme/` | ACME account credentials, certificate cache, and renewal state. |

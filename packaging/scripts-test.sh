@@ -74,6 +74,7 @@ esac
         # Model a booted systemd host even in an offline CI build environment.
         (scripts / source.name).write_text(source.read_text().replace(
             "/run/systemd/system", str(running_systemd)).replace(
+            "/usr/libexec/devbox-kvm/start-service", str(mock / "start-service")).replace(
             "/usr/libexec/devbox-kvm/configure-firewall", str(mock / "configure-firewall")))
 
     def run(script, argument="", existing=False, uid="987", active=False, expected=0):
@@ -87,11 +88,15 @@ esac
         assert result.returncode == expected, (script, argument, result.stderr)
         return logfile.read_text()
 
+    (mock / "start-service").write_text("# previous package")
+    calls = run("preinstall.sh", "upgrade", active=True, expected=1)
+    assert "systemctl <stop>" not in calls
+    shutil.copyfile(root / "packaging/start-service.sh", mock / "start-service")
     for argument in ("install", "upgrade", "1", "2"):
         calls = run("preinstall.sh", argument)
         assert calls == "systemctl <is-active> <--quiet> <devbox-kvm.service>\n", calls
         calls = run("preinstall.sh", argument, active=True)
-        assert "systemctl <stop> <devbox-kvm.service>" in calls, calls
+        assert "systemctl <stop>" not in calls, calls
         assert all("systemctl <" + action + ">" not in calls
                    for action in ("start", "restart", "enable", "disable")), calls
 
@@ -149,7 +154,7 @@ esac
 
     def launch(values=None):
         logfile.write_text("")
-        settings = dict(environment, VM_CGROUP_ROOT="/must-not-be-used", PACKAGE_TEST_FAIL="",
+        settings = dict(environment, VM_CPU_QUOTA_PERCENT="0", VM_IO_MAX="", VM_CGROUP_ROOT="/must-not-be-used", PACKAGE_TEST_FAIL="",
                         PACKAGE_TEST_UID="987", PACKAGE_TEST_USER="devbox-kvm",
                         PACKAGE_TEST_FILESYSTEM="cgroup2fs", PACKAGE_TEST_GATEWAY_EXIT="0")
         settings.update(values or {})
@@ -205,6 +210,17 @@ esac
         assert workers.stat().st_mode & 0o777 == 0o700
         for control in ("cgroup.procs", "cgroup.threads", "cgroup.subtree_control"):
             assert (workers / control).stat().st_mode & 0o777 == 0o600
+
+    for values, expected in (
+        ({"VM_CPU_QUOTA_PERCENT": "200"}, "+cpu"),
+        ({"VM_IO_MAX": "8:0 wbps=42000"}, "+io"),
+        ({"VM_CPU_QUOTA_PERCENT": "50", "VM_IO_MAX": "8:0 rbps=86000"}, "+cpu +io"),
+    ):
+        prepare_launcher()
+        result = launch(values)
+        assert result.returncode == 0, result.stderr
+        for parent in (service, workers):
+            assert (parent / "cgroup.subtree_control").read_text() == f"+memory +pids {expected}\n"
 
 print("Package lifecycle and launcher failure checks passed.")
 PY

@@ -1,0 +1,29 @@
+# Native package only. Review docs/edge-rate-limiting.md before installation.
+# Empty sets deny all new outbound flows, including DNS and ACME.
+destroy table inet devbox_kvm_gateway_egress
+
+table inet devbox_kvm_gateway_egress {
+    set allowed_tcp {
+        type ipv4_addr . inet_service
+        # Example: elements = { 192.0.2.53 . 53, 192.0.2.20 . 443 }
+    }
+
+    set allowed_udp {
+        type ipv4_addr . inet_service
+        # Example: elements = { 192.0.2.53 . 53 }
+    }
+
+    chain destinations {
+        # Retain replies to inbound HTTPS and RDP. Apply the allowlist even
+        # to already connected outbound sockets. IPv6 egress stays closed.
+        ct direction reply ct state established,related return
+        ip daddr . tcp dport @allowed_tcp counter return
+        ip daddr . udp dport @allowed_udp counter return
+        counter drop
+    }
+
+    chain service_output {
+        type filter hook output priority filter + 10; policy accept;
+        meta skuid "devbox-kvm" jump destinations
+    }
+}

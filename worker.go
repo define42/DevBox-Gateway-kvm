@@ -22,10 +22,8 @@ func runWorker(args []string) error {
 	if len(args) == 0 || args[0] != "boot" {
 		return errWorkerArguments
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		return err
-	}
+	// Retain the same executable through Landlock setup even during upgrades.
+	const executable = "/proc/self/exe"
 	boot, _, err := flag.ParseArgs(append([]string{executable}, args...))
 	if err != nil {
 		return err

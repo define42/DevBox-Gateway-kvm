@@ -28,7 +28,7 @@ type serveHostProbes struct {
 	cgroup                                func(string) error
 }
 
-func checkServeHost(cgroupRoot string) error {
+func checkServeHost(cgroupRoot string, limits gateway.WorkerLimits) error {
 	kernel := "unknown"
 	var uname unix.Utsname
 	if err := unix.Uname(&uname); err == nil {
@@ -38,7 +38,7 @@ func checkServeHost(cgroupRoot string) error {
 	return validateServeHost(cgroupRoot, serveHostProbes{
 		operatingSystem: runtime.GOOS, architecture: runtime.GOARCH, kernel: kernel,
 		effectiveUID: os.Geteuid(), sandbox: workersandbox.CheckSupport,
-		kvm: kvm.CheckHost, cgroup: gateway.ValidateCgroupRoot,
+		kvm: kvm.CheckHost, cgroup: limits.ValidateCgroupRoot,
 	})
 }
 

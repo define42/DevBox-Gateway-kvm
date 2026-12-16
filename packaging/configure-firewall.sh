@@ -19,7 +19,7 @@ case "${1:-}" in
     *) fail 'usage: configure-firewall [--remove]' ;;
 esac
 if [ "$remove" = false ]; then
-    case "${FIREWALL_MANAGE:-true}" in
+    case "${FIREWALL_MANAGE:-false}" in
         true) ;;
         false) log 'automatic management disabled; existing rules are unchanged'; exit 0 ;;
         *) fail 'FIREWALL_MANAGE must be true or false' ;;

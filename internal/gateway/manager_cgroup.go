@@ -26,7 +26,7 @@ const (
 )
 
 // ErrCgroupUnavailable reports that a worker cannot be launched with its
-// required kernel-enforced memory and process limits.
+// required kernel-enforced resource limits.
 var (
 	ErrCgroupUnavailable  = errors.New("VM resource isolation is unavailable")
 	errInvalidCgroupState = errors.New("invalid or unsafe cgroup state")
@@ -48,20 +48,20 @@ type vmCgroupFactory interface {
 	Prepare(root, vmID string, memoryMax uint64) (workerCgroup, error)
 }
 
-type linuxVMCgroupFactory struct{}
+type linuxVMCgroupFactory struct{ limits WorkerLimits }
 
 // ValidateCgroupRoot checks the caller's delegated cgroup v2 subtree before
 // gateway startup. It does not create worker cgroups or change resource limits.
-func ValidateCgroupRoot(root string) error {
-	return validateVMCgroupRootAtStartup(linuxVMCgroupSystem{}, root)
+func (limits WorkerLimits) ValidateCgroupRoot(root string) error {
+	return limits.validateRoot(linuxVMCgroupSystem{}, root)
 }
 
-func (linuxVMCgroupFactory) Validate(root string) error {
-	return ValidateCgroupRoot(root)
+func (factory linuxVMCgroupFactory) Validate(root string) error {
+	return factory.limits.ValidateCgroupRoot(root)
 }
 
-func (linuxVMCgroupFactory) Prepare(root, vmID string, memoryMax uint64) (workerCgroup, error) {
-	return prepareVMLaunchCgroup(root, vmID, memoryMax)
+func (factory linuxVMCgroupFactory) Prepare(root, vmID string, memoryMax uint64) (workerCgroup, error) {
+	return factory.limits.prepare(linuxVMCgroupSystem{}, root, vmID, memoryMax)
 }
 
 type vmCgroupDirectoryInfo struct {
@@ -355,11 +355,7 @@ type vmLaunchCgroup struct {
 	finalErr error
 }
 
-func prepareVMLaunchCgroup(root, vmID string, memoryMax uint64) (*vmLaunchCgroup, error) {
-	return prepareVMLaunchCgroupWithSystem(linuxVMCgroupSystem{}, root, vmID, memoryMax)
-}
-
-func validateVMCgroupRootAtStartup(system vmCgroupSystem, root string) (validateErr error) {
+func (limits WorkerLimits) validateRoot(system vmCgroupSystem, root string) (validateErr error) {
 	if err := validateCgroupRootPath(root); err != nil {
 		return err
 	}
@@ -368,7 +364,7 @@ func validateVMCgroupRootAtStartup(system vmCgroupSystem, root string) (validate
 		return cgroupFailure("open delegated root", err)
 	}
 	defer func() { validateErr = errors.Join(validateErr, closeCgroupRoot(rootDirectory)) }()
-	if err := validateCgroupRoot(rootDirectory, system.EffectiveUID()); err != nil {
+	if err := limits.validateControllers(rootDirectory, system.EffectiveUID()); err != nil {
 		return cgroupFailure("validate delegated root", err)
 	}
 	events, err := rootDirectory.ReadFile("cgroup.events")
@@ -386,7 +382,7 @@ func validateVMCgroupRootAtStartup(system vmCgroupSystem, root string) (validate
 	return nil
 }
 
-func prepareVMLaunchCgroupWithSystem(
+func (limits WorkerLimits) prepare(
 	system vmCgroupSystem, root, vmID string, memoryMax uint64,
 ) (*vmLaunchCgroup, error) {
 	if err := validateCgroupRootPath(root); err != nil {
@@ -403,7 +399,7 @@ func prepareVMLaunchCgroupWithSystem(
 	if err != nil {
 		return nil, cgroupFailure("open delegated root", err)
 	}
-	if err := validateCgroupRoot(rootDirectory, system.EffectiveUID()); err != nil {
+	if err := limits.validateControllers(rootDirectory, system.EffectiveUID()); err != nil {
 		return nil, errors.Join(cgroupFailure("validate delegated root", err), closeCgroupRoot(rootDirectory))
 	}
 
@@ -426,7 +422,7 @@ func prepareVMLaunchCgroupWithSystem(
 	if err := validateCgroupChild(child, system.EffectiveUID()); err != nil {
 		return nil, errors.Join(cgroupFailure("validate launch cgroup", err), group.discardUnlaunched())
 	}
-	if err := configureVMCgroup(child, memoryMax); err != nil {
+	if err := limits.configure(child, memoryMax); err != nil {
 		return nil, errors.Join(cgroupFailure("configure launch cgroup", err), group.discardUnlaunched())
 	}
 
@@ -441,7 +437,7 @@ func validateCgroupRootPath(root string) error {
 	return nil
 }
 
-func validateCgroupRoot(directory vmCgroupDirectory, effectiveUID uint32) error {
+func (limits WorkerLimits) validateControllers(directory vmCgroupDirectory, effectiveUID uint32) error {
 	if err := validateCgroupDirectory(directory, effectiveUID); err != nil {
 		return err
 	}
@@ -460,7 +456,14 @@ func validateCgroupRoot(directory vmCgroupDirectory, effectiveUID uint32) error 
 	if err != nil {
 		return fmt.Errorf("read cgroup.subtree_control: %w", err)
 	}
-	for _, controller := range []string{"memory", "pids"} {
+	required := []string{"memory", "pids"}
+	if limits.cpuMax != "" {
+		required = append(required, "cpu")
+	}
+	if limits.ioMax != "" {
+		required = append(required, "io")
+	}
+	for _, controller := range required {
 		if !hasCgroupToken(controllers, controller) {
 			return fmt.Errorf("%w: %s controller is unavailable", errInvalidCgroupState, controller)
 		}
@@ -555,14 +558,16 @@ func createVMCgroup(
 	return nil, "", fmt.Errorf("%w: no unique cgroup child name", errInvalidCgroupState)
 }
 
-func configureVMCgroup(directory vmCgroupDirectory, memoryMax uint64) error {
-	controls := []struct {
-		name, value string
-	}{
+func (limits WorkerLimits) configure(directory vmCgroupDirectory, memoryMax uint64) error {
+	type controlValue struct{ name, value string }
+	controls := []controlValue{
 		{name: "memory.max", value: strconv.FormatUint(memoryMax, 10)},
 		{name: "memory.swap.max", value: "0"},
 		{name: "memory.oom.group", value: "1"},
 		{name: "pids.max", value: strconv.Itoa(maxVMTasks)},
+	}
+	if limits.cpuMax != "" {
+		controls = append(controls, controlValue{name: "cpu.max", value: limits.cpuMax})
 	}
 	for _, control := range controls {
 		if err := directory.WriteFile(control.name, control.value); err != nil {
@@ -577,7 +582,7 @@ func configureVMCgroup(directory vmCgroupDirectory, memoryMax uint64) error {
 		}
 	}
 
-	return nil
+	return limits.configureIO(directory)
 }
 
 func hasCgroupToken(value, wanted string) bool {
