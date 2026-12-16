@@ -153,7 +153,13 @@ grep PRETTY_NAME /etc/os-release
 gnome-shell --version
 echo "$XDG_SESSION_TYPE"
 cloud-init status
+gsettings get org.gnome.desktop.session idle-delay
 ```
+
+For a new managed VM, expect `uint32 300`. Leave Terminal open and close
+RDP. Reconnect with a new RDP file, press Shift and verify that the
+[lock screen](../docs/gateway.md#automatic-guest-locking) hides Terminal
+until you enter the Linux password.
 
 To check resizing, change the client window size and compare **Settings →
 Displays** with the gateway's [display metrics](../docs/runtime.md).

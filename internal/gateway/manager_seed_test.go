@@ -366,3 +366,28 @@ func seedHelperManager(t *testing.T) (*Manager, VM) {
 			DiskSizeBytes: 2 << 20,
 		}
 }
+
+func TestManagedDesktopIdleLock(t *testing.T) {
+	t.Parallel()
+	for _, managed := range []bool{false, true} {
+		seed, err := desktopSeed("alice", seedHelperPasswordHash(), "desktop", "vm-123", "us", managed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var user struct {
+			RunCmd [][]string `yaml:"runcmd"`
+		}
+		if err := yaml.Unmarshal(seed.UserData, &user); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, command := range user.RunCmd {
+			if strings.Join(command, " ") == "sh -c "+guestIdleLock {
+				found = true
+			}
+		}
+		if found != managed {
+			t.Fatalf("managed=%t, found idle lock setup=%t", managed, found)
+		}
+	}
+}

@@ -302,6 +302,26 @@ Optional `GATEWAY_VM_PROFILING=true` adds private Unix-socket CPU profiling for
 host operators, not a public debug route or a capability granted by web login.
 See [profiling setup and limitations](performance.md#optional-administrator-cpu-profiling).
 
+### Automatic guest locking
+
+When the gateway detects an active RDP viewer disconnecting, it releases
+held keys and sends **Super+L** (Windows key + L) through the VM’s virtual
+keyboard. This also applies to existing desktops once they run the updated
+worker. Login failures and connection probes do not send keys.
+
+**Lock Linux before stepping away.** The shortcut is best effort. A dropped
+connection may take time to detect, and the guest can ignore or remap the
+shortcut. The gateway clears its cached display on disconnect and allows
+reconnection without checking whether the guest locked. If the screen is
+blank when you reconnect, press Shift to wake it. Use the Linux password
+to unlock the existing session. If you disconnected while already locked,
+GNOME may have entered the L in the password field. Clear any existing
+characters before typing your password.
+
+New managed GNOME desktops also lock after five minutes of desktop
+inactivity, with no grace period. Applications that inhibit idle locking
+can delay this timer. Existing VMs retain their idle settings.
+
 ### RDP identity and routing
 
 The downloaded file contains the account name in `username` and a random
@@ -463,7 +483,8 @@ cancels an in-progress import.
 A usable template must contain an x86-64 UEFI bootloader, systemd, cloud-init,
 a graphical desktop, a display manager, and virtio disk, network, and display
 drivers, plus PS/2 keyboard and virtio-input tablet support. Audio playback also
-requires `virtio_snd` and a desktop audio stack. Upload validation checks storage
+requires `virtio_snd` and a desktop audio stack. Keep the Super+L shortcut
+enabled and include `dconf` for the GNOME idle policy. Upload validation checks storage
 format, not whether the installed guest can boot or provision successfully.
 
 - Uploads must contain standalone QCOW2 version 2 or 3 data after any Zstandard

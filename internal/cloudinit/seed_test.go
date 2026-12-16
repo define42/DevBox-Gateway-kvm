@@ -57,6 +57,19 @@ func TestCreateSeedISO(t *testing.T) {
 	}
 }
 
+func TestSeedISOClearsPartialSectorPadding(t *testing.T) {
+	t.Parallel()
+	user := bytes.Repeat([]byte("x"), isoSectorSize+1)
+	copy(user[isoSectorSize-20:], "private marker")
+	data, err := CreateSeedISO(Seed{UserData: user, MetaData: []byte("instance-id: vm-1\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, user) || bytes.Count(data, []byte("private marker")) != 1 {
+		t.Fatal("seed document changed or previous sector copied into unused padding")
+	}
+}
+
 func TestCreateSeedISORejectsInvalidDocuments(t *testing.T) {
 	t.Parallel()
 

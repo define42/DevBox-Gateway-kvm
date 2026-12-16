@@ -29,7 +29,7 @@ ip -4 -o addr show scope global | grep -E '^[0-9]+: e[^ ]+ +inet '
 test -d /sys/module/virtio_gpu
 test -d /sys/module/virtio_input
 modinfo virtio_snd >/dev/null
-for tool in pipewire wireplumber git go "${apps[@]}"; do
+for tool in dconf pipewire wireplumber git go "${apps[@]}"; do
     command -v "$tool"
 done
 gnome-shell --version

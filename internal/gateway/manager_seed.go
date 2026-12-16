@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	_ "embed"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -24,6 +25,9 @@ import (
 	"github.com/goccy/go-yaml"
 	"golang.org/x/sys/unix"
 )
+
+//go:embed guest/idle-lock.sh
+var guestIdleLock string
 
 // Some desktop images omit XRDP entirely. Only disable units that exist, then
 // mask all known guest RDP and serial-console services to prevent later startup.
@@ -64,6 +68,12 @@ func ValidDesktopUsername(username string) bool {
 // The seed keeps root locked, disables SSH password login, and configures DHCP
 // for Ethernet interfaces with either predictable en* or traditional eth* names.
 func DesktopSeed(username, passwordHash, hostname, instanceID, keyboard string) (cloudinit.Seed, error) {
+	return desktopSeed(username, passwordHash, hostname, instanceID, keyboard, false)
+}
+
+func desktopSeed(
+	username, passwordHash, hostname, instanceID, keyboard string, managed bool,
+) (cloudinit.Seed, error) {
 	if !ValidDesktopUsername(username) || !validPasswordHash(passwordHash) ||
 		!seedValidDNSName(hostname) || !seedValidInstanceID(instanceID) {
 		return cloudinit.Seed{}, fmt.Errorf("invalid desktop account, hostname, instance ID or password hash: %w", ErrInvalid)
@@ -83,14 +93,19 @@ func DesktopSeed(username, passwordHash, hostname, instanceID, keyboard string) 
 			// cloud-init ignores "passwd" when the template already contains this user.
 			"hashed_passwd": passwordHash, "sudo": "ALL=(ALL) ALL",
 		}},
-		"runcmd": [][]string{
-			{"usermod", "--lock", "root"},
-			{"sh", "-c", disableGuestConsoleServices},
-			{"systemctl", "mask", "xrdp.service", "xrdp-sesman.service", "serial-getty@ttyS0.service"},
-			{"systemctl", "set-default", "graphical.target"},
-			{"systemctl", "start", "--no-block", "graphical.target"},
-		},
 	}
+	commands := [][]string{
+		{"usermod", "--lock", "root"},
+		{"sh", "-c", disableGuestConsoleServices},
+		{"systemctl", "mask", "xrdp.service", "xrdp-sesman.service", "serial-getty@ttyS0.service"},
+	}
+	if managed {
+		commands = append(commands, []string{"sh", "-c", guestIdleLock})
+	}
+	userData["runcmd"] = append(commands,
+		[]string{"systemctl", "set-default", "graphical.target"},
+		[]string{"systemctl", "start", "--no-block", "graphical.target"},
+	)
 	network := map[string]any{
 		"version": 2,
 		"ethernets": map[string]any{
@@ -215,7 +230,7 @@ func (m *Manager) prepareOpenImageWithProgress(
 	if err := reportCreationProgress(ctx, report, CreateProgress{Phase: "preparing"}); err != nil {
 		return err
 	}
-	seed, err := DesktopSeed(record.Owner, passwordHash, record.Name, "vm-"+record.ID, m.config.Keyboard)
+	seed, err := desktopSeed(record.Owner, passwordHash, record.Name, "vm-"+record.ID, m.config.Keyboard, true)
 	if err != nil {
 		return err
 	}

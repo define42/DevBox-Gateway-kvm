@@ -77,7 +77,38 @@ func CreateSeedISO(seed Seed) ([]byte, error) {
 		return nil, fmt.Errorf("write cloud-init ISO: %w", err)
 	}
 
-	return image.Bytes(), nil
+	// The ISO writer reuses its sector buffer. A short final sector can
+	// otherwise repeat part of the previous sector, including password hashes.
+	data := image.Bytes()
+	if err := clearSeedPadding(data); err != nil {
+		return nil, err
+	}
+
+	return data, nil
+}
+
+func clearSeedPadding(data []byte) error {
+	image := seedISO{data: data[:len(data):len(data)]}
+	root, _, err := image.rootDirectory()
+	if err != nil {
+		return err
+	}
+	entries, err := image.directory(root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		size := len(entry.data)
+		if used := size % isoSectorSize; used != 0 {
+			end := size + isoSectorSize - used
+			if end > cap(entry.data) {
+				return errInvalidISO
+			}
+			clear(entry.data[size:end])
+		}
+	}
+
+	return nil
 }
 
 func validateSeed(seed Seed) error {

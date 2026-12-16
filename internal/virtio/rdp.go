@@ -123,6 +123,8 @@ type RDPConfig struct {
 	Stats      bool
 	Telemetry  *telemetry.Collector // Optional process-owned performance counters.
 
+	LockOnDisconnect bool // Send Super+L when an active desktop viewer leaves.
+
 	// getParentPID supports same-process transport tests. It is unexported so
 	// callers outside this package cannot override the live parent check.
 	getParentPID func() int
@@ -157,6 +159,8 @@ type RDPDisplay struct {
 	cursor         rdpCursorState
 	motions        []rdpPointerMotion
 	pointerInputMu sync.Mutex
+
+	lockOnDisconnect bool
 }
 
 // NewRDPDisplayWithConfig enables AVC420 for capable clients when H264 is set.
@@ -207,7 +211,8 @@ func NewRDPDisplayWithConfig(options RDPConfig) (*RDPDisplay, error) {
 	}
 
 	display := &RDPDisplay{
-		framebuffer: newFramebuffer(), listener: listener, tls: config, ready: make(chan struct{}),
+		lockOnDisconnect: options.LockOnDisconnect,
+		framebuffer:      newFramebuffer(), listener: listener, tls: config, ready: make(chan struct{}),
 		h264: options.H264, stats: options.Stats,
 		h264QP:     qp,
 		telemetry:  options.Telemetry,
@@ -496,7 +501,19 @@ func (d *RDPDisplay) serveConn(conn net.Conn, trace *rdpBackendTrace) (serveErr 
 		interaction: newRDPInteraction(), telemetry: d.telemetry.Connect(), refresh: make(chan struct{}, 1),
 	}
 	decoder := rdp.InputDecoder{AllowRelativePointer: session.RelativePointerSupported()}
-	defer func() { d.dispatchInput(session, decoder.ReleaseAll()) }()
+	defer func() {
+		d.dispatchInput(session, decoder.ReleaseAll())
+		if d.lockOnDisconnect {
+			// Best effort only. Release held modifiers first, then send Super+L
+			// before the next viewer can take over the virtual keyboard.
+			d.BlankScreen()
+			const leftSuper = 0xffeb
+			d.sendKeyEvent(true, leftSuper)
+			d.sendKeyEvent(true, 'l')
+			d.sendKeyEvent(false, 'l')
+			d.sendKeyEvent(false, leftSuper)
+		}
+	}()
 	stop := make(chan struct{})
 	writerDone := make(chan error, 2)
 	writers := 1

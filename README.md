@@ -200,7 +200,9 @@ for setup, recovery and hardware restrictions.
 5. At the Linux graphical login, use the **Username** and **DevBox password**
    from **Create DevBox**. Use that password for `sudo` too.
 
-Download a fresh RDP file when reconnecting. The file contains no passwords.
+The gateway sends [Super+L on disconnect](docs/gateway.md#automatic-guest-locking).
+Lock Linux before stepping away because the gateway cannot confirm the lock.
+Download a fresh RDP file to reconnect. The file contains no passwords.
 Reset the RDP password under **Security** and change the Linux password with
 `passwd` in the guest. The two passwords change independently. Neither affects
 your passkey.

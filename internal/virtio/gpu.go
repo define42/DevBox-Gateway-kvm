@@ -688,6 +688,13 @@ func (g *GPU) cmdSetScanout(req []byte) []byte {
 		rect = image.Rect(int(x), int(y), int(x+w), int(y+h))
 	}
 
+	if resourceID == 0 && g.scanout[scanoutID] != 0 {
+		// The guest turned its monitor off, for example on an idle lock.
+		// This is distinct from a firmware reset or a scanout replacement.
+		if display, ok := g.display.(interface{ BlankScreen() }); ok {
+			display.BlankScreen()
+		}
+	}
 	if g.scanout[scanoutID] != resourceID || g.scanoutRect != rect {
 		// A different source cannot inherit unchanged pixels from the previous
 		// scanout. Its first visible flush publishes the entire new viewport.

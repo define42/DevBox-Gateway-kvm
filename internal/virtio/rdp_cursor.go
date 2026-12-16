@@ -35,6 +35,26 @@ type rdpPointerSink interface {
 	WritePointerPosition(int, int) error
 }
 
+// BlankScreen replaces retained scanout pixels and hides the cursor. Preserve
+// dimensions and damage tracking so that a partial repaint cannot recover
+// pixels from the previous desktop, even if a reader holds a snapshot.
+func (d *RDPDisplay) BlankScreen() {
+	d.mu.Lock()
+	if len(d.frame) > 0 {
+		if d.frameShared {
+			d.frame = make([]byte, len(d.frame))
+			d.frameShared = false
+		} else {
+			clear(d.frame)
+		}
+		// Black BGRX remains opaque for both bitmap and AVC readers.
+		d.frameBGRX = true
+		d.publishFrameLocked(nil)
+	}
+	d.mu.Unlock()
+	_ = d.SetCursor(DisplayCursor{})
+}
+
 // FlushDamage receives cursor-free scanout pixels and copies only changed
 // regions. The guest owns img until this call returns.
 func (d *RDPDisplay) FlushDamage(width, height int, img *image.RGBA, rects []image.Rectangle) error {
