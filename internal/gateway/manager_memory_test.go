@@ -210,6 +210,33 @@ func TestMemoryAdmissionErrorsAreReadable(t *testing.T) {
 	}
 }
 
+func TestManagerMemoryCreditPerWorker(t *testing.T) {
+	t.Parallel()
+	config := ManagerConfig{MemoryMiB: 4096}
+	charge := workerMemoryLimit(config)
+	// Two workers are running and a third is still launching. Excess usage
+	// by the first worker cannot offset any other worker's reservation.
+	const partial = 1 << 30
+	available := hostMemoryHeadroom + 3*charge - partial
+	m := Manager{
+		config: config, active: 3, memoryBudget: 4 * charge,
+		processes: map[*managedProcess]struct{}{
+			{cgroup: &testWorkerCgroup{resident: charge + 1}}: {},
+			{cgroup: &testWorkerCgroup{resident: partial}}:    {},
+		},
+		readMemory: func() (hostMemory, error) {
+			return hostMemory{Total: 32 << 30, Available: available}, nil
+		},
+	}
+	if err := m.checkMemory(); err != nil {
+		t.Fatalf("exact capacity: %v", err)
+	}
+	available--
+	if err := m.checkMemory(); !errors.Is(err, ErrMemoryCapacity) {
+		t.Fatalf("one byte short: %v", err)
+	}
+}
+
 func TestManagerAccountsForUncommittedMemoryUnderPressure(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -235,7 +262,9 @@ func TestManagerAccountsForUncommittedMemoryUnderPressure(t *testing.T) {
 			m.readMemory = func() (hostMemory, error) {
 				return hostMemory{Total: 16 << 30, Available: available}, nil
 			}
-			m.readResident = func(int) (uint64, error) { return tt.resident, tt.readErr }
+			m.cgroups = testCgroupFactory{prepare: func(string, string, uint64) (workerCgroup, error) {
+				return &testWorkerCgroup{resident: tt.resident, residentErr: tt.readErr}, nil
+			}}
 			first := createManagerVM(t, m, "alice", "first")
 			second := createManagerVM(t, m, "bob", "second")
 			if err := m.Start(t.Context(), first.Owner, first.ID); err != nil {

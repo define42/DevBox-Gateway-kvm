@@ -3,61 +3,47 @@ package gateway
 import (
 	"errors"
 	"os"
-	"strconv"
 	"testing"
 )
 
-func TestReadProcessMemory(t *testing.T) {
+func TestVMLaunchCgroupResidentAnon(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		readErr error
-	}{
-		{name: "anonymous PSS"},
-		{name: "permission denied", readErr: os.ErrPermission},
-		{name: "process exited", readErr: os.ErrNotExist},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := readProcessMemoryFrom(12345, func(path string) ([]byte, error) {
-				if path != "/proc/12345/smaps_rollup" {
-					t.Fatalf("read path = %q", path)
-				}
-
-				return []byte("Pss_Anon: 64 kB\n"), tc.readErr
-			})
-			if !errors.Is(err, tc.readErr) {
-				t.Fatalf("readProcessMemoryFrom error = %v, want %v", err, tc.readErr)
-			}
-			want := uint64(64 << 10)
-			if tc.readErr != nil {
-				want = 0
-			}
-			if got != want {
-				t.Fatalf("resident anonymous bytes = %d, want %d", got, want)
-			}
-		})
+	system := newFakeVMCgroupSystem()
+	group, err := prepareVMLaunchCgroupWithSystem(system, "/delegated", testCgroupVMID, 768<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := group.CloseFD(); err != nil {
+		t.Fatal(err)
+	}
+	child := system.root.children[group.name]
+	child.files["memory.current"] = "524288"
+	if got, err := group.ResidentAnon(); got != 0 || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing memory.stat = %d, %v", got, err)
+	}
+	child.files["memory.stat"] = "anon 65536\nfile 458752\n"
+	if got, err := group.ResidentAnon(); got != 65536 || err != nil {
+		t.Fatalf("resident anonymous bytes = %d, %v", got, err)
+	}
+	if child.closeCount != 3 {
+		t.Fatalf("closed %d child descriptors, want launch and both reads", child.closeCount)
+	}
+	replacement := system.newChildNode()
+	replacement.files["memory.stat"] = "anon 4096\n"
+	system.root.children[group.name] = replacement
+	if got, err := group.ResidentAnon(); got != 0 || !errors.Is(err, errCgroupPathChanged) {
+		t.Fatalf("replacement cgroup = %d, %v", got, err)
+	}
+	system.root.children[group.name] = child
+	if err := group.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := group.ResidentAnon(); got != 0 || !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("cleaned up cgroup = %d, %v", got, err)
 	}
 }
 
-func TestReadProcessMemoryInvalidPID(t *testing.T) {
-	t.Parallel()
-	for _, pid := range []int{0, -1} {
-		t.Run(strconv.Itoa(pid), func(t *testing.T) {
-			t.Parallel()
-			got, err := readProcessMemoryFrom(pid, func(string) ([]byte, error) {
-				t.Fatal("invalid PID reached filesystem access")
-
-				return nil, nil
-			})
-			if got != 0 || !errors.Is(err, ErrInvalid) {
-				t.Fatalf("invalid PID: got %d, %v", got, err)
-			}
-		})
-	}
-}
-
-func TestParseProcessMemory(t *testing.T) {
+func TestParseCgroupAnon(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, input string
@@ -65,42 +51,38 @@ func TestParseProcessMemory(t *testing.T) {
 		invalid     bool
 	}{
 		{
-			name: "only resident anonymous PSS counts",
-			input: "00400000-00800000 ---p 00000000 00:00 0 [rollup]\n" +
-				"Rss: 8192 kB\nPss: 4096 kB\nPss_Anon: 1024 kB\n" +
-				"Pss_File: 2048 kB\nPss_Shmem: 1024 kB\nSwapPss: 512 kB\n",
+			name: "only anon bytes count",
+			input: "file 8192\nshmem 4096\nanon 1048576\nanon_thp 524288\n" +
+				"active_anon 1048576\ninactive_anon 0\nswapcached 512\nkernel 16384\n",
 			want: 1 << 20,
 		},
-		{name: "zero anonymous pages", input: "Pss_Anon: 0 kB", want: 0},
-		{name: "kernel spacing", input: "Pss_Anon:\t    123 kB\n", want: 123 * 1024},
-		{name: "largest byte count", input: "Pss_Anon: 18014398509481983 kB", want: ^uint64(0) - 1023},
+		{name: "zero anonymous pages", input: "anon 0"},
+		{name: "spacing", input: "anon\t    123\n", want: 123},
+		{name: "largest byte count", input: "anon 18446744073709551615", want: ^uint64(0)},
 		{name: "empty", invalid: true},
-		{name: "missing field", input: "Rss: 1024 kB\nPss: 1024 kB", invalid: true},
-		{name: "similar field", input: "Pss_Anonymous: 1024 kB", invalid: true},
-		{name: "missing value", input: "Pss_Anon: kB", invalid: true},
-		{name: "missing unit", input: "Pss_Anon: 1", invalid: true},
-		{name: "wrong unit", input: "Pss_Anon: 1 MB", invalid: true},
-		{name: "extra field", input: "Pss_Anon: 1 kB extra", invalid: true},
-		{name: "fractional", input: "Pss_Anon: 1.5 kB", invalid: true},
-		{name: "negative", input: "Pss_Anon: -1 kB", invalid: true},
-		{name: "plus sign", input: "Pss_Anon: +1 kB", invalid: true},
-		{name: "nonnumeric", input: "Pss_Anon: unknown kB", invalid: true},
-		{name: "byte overflow", input: "Pss_Anon: 18014398509481984 kB", invalid: true},
-		{name: "number overflow", input: "Pss_Anon: 18446744073709551616 kB", invalid: true},
-		{name: "duplicate", input: "Pss_Anon: 1 kB\nPss_Anon: 2 kB", invalid: true},
+		{name: "missing field", input: "file 1024\nshmem 1024", invalid: true},
+		{name: "similar field", input: "anon_thp 1024", invalid: true},
+		{name: "missing value", input: "anon", invalid: true},
+		{name: "extra field", input: "anon 1 kB", invalid: true},
+		{name: "fractional", input: "anon 1.5", invalid: true},
+		{name: "negative", input: "anon -1", invalid: true},
+		{name: "plus sign", input: "anon +1", invalid: true},
+		{name: "nonnumeric", input: "anon unknown", invalid: true},
+		{name: "number overflow", input: "anon 18446744073709551616", invalid: true},
+		{name: "duplicate", input: "anon 1\nanon 2", invalid: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := parseProcessMemory(tc.input)
+			got, err := parseCgroupAnon(tc.input)
 			if tc.invalid {
-				if got != 0 || !errors.Is(err, ErrInvalid) {
+				if got != 0 || !errors.Is(err, errInvalidCgroupState) {
 					t.Fatalf("invalid accounting accepted: %d, %v", got, err)
 				}
 
 				return
 			}
 			if err != nil || got != tc.want {
-				t.Fatalf("parseProcessMemory = %d, %v; want %d, nil", got, err, tc.want)
+				t.Fatalf("parseCgroupAnon = %d, %v; want %d, nil", got, err, tc.want)
 			}
 		})
 	}

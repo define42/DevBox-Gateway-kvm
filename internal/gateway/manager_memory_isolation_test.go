@@ -27,6 +27,8 @@ func (f testCgroupFactory) Prepare(root, id string, memory uint64) (workerCgroup
 
 type testWorkerCgroup struct {
 	applyErr, closeErr, cleanupErr error
+	resident                       uint64
+	residentErr                    error
 	applies, closes                atomic.Int32
 	cleanups                       atomic.Int32
 }
@@ -41,6 +43,10 @@ func (c *testWorkerCgroup) CloseFD() error {
 	c.closes.Add(1)
 
 	return c.closeErr
+}
+
+func (c *testWorkerCgroup) ResidentAnon() (uint64, error) {
+	return c.resident, c.residentErr
 }
 
 func (c *testWorkerCgroup) Cleanup() error {

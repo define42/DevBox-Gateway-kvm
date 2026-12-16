@@ -1,54 +1,53 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 )
 
-// readProcessMemory returns resident anonymous proportional-set-size bytes.
-// Only anonymous PSS may offset an outstanding guest memory reservation: total
-// RSS also includes shared and file-backed pages, which cannot safely reduce it.
-// Swapped-out anonymous memory is not credited because it may need RAM again.
-func readProcessMemory(pid int) (uint64, error) {
-	return readProcessMemoryFrom(pid, os.ReadFile)
-}
-
-func readProcessMemoryFrom(pid int, readFile func(string) ([]byte, error)) (uint64, error) {
-	if pid <= 0 {
-		return 0, fmt.Errorf("invalid process ID %d: %w", pid, ErrInvalid)
+// ResidentAnon reads anonymous bytes charged to this launch. Sandboxed workers
+// disable process dumps, so the gateway cannot rely on /proc/PID/smaps_rollup.
+func (c *vmLaunchCgroup) ResidentAnon() (uint64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.finished {
+		return 0, os.ErrClosed
 	}
-	data, err := readFile("/proc/" + strconv.Itoa(pid) + "/smaps_rollup")
+	child, err := c.root.OpenChild(c.name, c.identity)
 	if err != nil {
-		return 0, fmt.Errorf("read process %d memory: %w", pid, err)
+		return 0, err
+	}
+	data, readErr := child.ReadFile("memory.stat")
+	if err := errors.Join(readErr, child.Close()); err != nil {
+		return 0, err
 	}
 
-	return parseProcessMemory(string(data))
+	return parseCgroupAnon(data)
 }
 
-// parseProcessMemory accepts only the kernel's integer-kilobyte Pss_Anon field.
-// Missing or unreadable accounting must remain an error so admission can give
-// the process no resident-memory credit instead of falling back to total RSS.
-func parseProcessMemory(data string) (uint64, error) {
+// memory.stat reports anon in bytes. Related counters such as anon_thp
+// describe subsets of anon and must not be added to it.
+func parseCgroupAnon(data string) (uint64, error) {
 	var resident uint64
 	var found bool
 	for line := range strings.SplitSeq(data, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 0 || fields[0] != "Pss_Anon:" {
+		if len(fields) == 0 || fields[0] != "anon" {
 			continue
 		}
-		if found || len(fields) != 3 || fields[2] != "kB" {
-			return 0, fmt.Errorf("invalid anonymous PSS field %q: %w", line, ErrInvalid)
+		if found || len(fields) != 2 {
+			return 0, fmt.Errorf("%w: invalid memory.stat anon field %q", errInvalidCgroupState, line)
 		}
 		value, err := parseMemoryNumber(fields[1])
-		if err != nil || value > ^uint64(0)/1024 {
-			return 0, fmt.Errorf("invalid anonymous PSS value %q: %w", fields[1], ErrInvalid)
+		if err != nil {
+			return 0, fmt.Errorf("%w: invalid memory.stat anon value: %w", errInvalidCgroupState, err)
 		}
-		resident, found = value*1024, true
+		resident, found = value, true
 	}
 	if !found {
-		return 0, fmt.Errorf("missing anonymous PSS: %w", ErrInvalid)
+		return 0, fmt.Errorf("%w: missing memory.stat anon field", errInvalidCgroupState)
 	}
 
 	return resident, nil

@@ -725,11 +725,12 @@ failure or child exit releases the reservation only after cgroup cleanup is
 verified. The automatic budget is refreshed once all desktops have stopped and
 another start is requested.
 
-Every start also checks current available memory and effective memory limits,
-including existing reservations that are not yet backed by resident anonymous
-pages. Anonymous proportional resident memory from each child's Linux
-`smaps_rollup` is credited so committed RAM is not counted twice; unreadable
-child accounting receives no credit.
+Every start also checks current available memory and effective memory limits.
+The host already counts each worker's resident anonymous pages as used. To
+avoid counting them twice, the gateway reads `anon` from the worker's cgroup
+v2 `memory.stat` and subtracts those bytes from that worker's outstanding
+reservation for this check only. If the gateway cannot verify the cgroup or
+read a valid counter, it counts the full reservation.
 Insufficient capacity leaves the desktop stopped and displays a memory-specific
 error. If host memory cannot be measured, the start is refused. For example:
 

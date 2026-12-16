@@ -64,7 +64,6 @@ type Manager struct {
 	active       int
 	memoryBudget uint64 // Capacity for guest reservations while any VM is active.
 	readMemory   func() (hostMemory, error)
-	readResident func(int) (uint64, error)
 	cgroups      vmCgroupFactory
 	isolationErr error                        // Protected by mu; failed cleanup blocks subsequent launches.
 	processes    map[*managedProcess]struct{} // Started children, protected by mu.
@@ -159,10 +158,10 @@ func NewManager(config ManagerConfig) (*Manager, error) {
 	m := &Manager{
 		config: config, workerBinary: executable, vms: make(map[string]*managedVM), images: make(map[string]Image),
 		imageImports: make(chan struct{}, 1), lock: lock, ctx: ctx, cancel: cancel,
-		readMemory: readHostMemory, readResident: readProcessMemory,
-		storage:   storageAdmission{probe: readStorageSpace},
-		cgroups:   linuxVMCgroupFactory{},
-		processes: make(map[*managedProcess]struct{}), creations: make(chan struct{}, config.MaxCreations),
+		readMemory: readHostMemory,
+		storage:    storageAdmission{probe: readStorageSpace},
+		cgroups:    linuxVMCgroupFactory{},
+		processes:  make(map[*managedProcess]struct{}), creations: make(chan struct{}, config.MaxCreations),
 	}
 	if config.CgroupRoot != "" {
 		if err := m.cgroups.Validate(config.CgroupRoot); err != nil {
@@ -825,6 +824,11 @@ func (m *Manager) waitStarted(ctx context.Context, run *managedProcess) error {
 func (m *Manager) watch(v *managedVM, run *managedProcess) {
 	defer m.jobs.Done()
 	run.err = run.cmd.Wait()
+	// Stop crediting this worker before cgroup cleanup can block a memory
+	// check. Keep its full reservation until cleanup succeeds.
+	m.mu.Lock()
+	delete(m.processes, run)
+	m.mu.Unlock()
 	var cleanupErr error
 	if run.cgroup != nil {
 		cleanupErr = m.cleanupWorker(run.cgroup)
@@ -837,7 +841,6 @@ func (m *Manager) watch(v *managedVM, run *managedProcess) {
 		run.performance.close()
 	}
 	m.mu.Lock()
-	delete(m.processes, run)
 	if cleanupErr == nil {
 		m.active--
 	}

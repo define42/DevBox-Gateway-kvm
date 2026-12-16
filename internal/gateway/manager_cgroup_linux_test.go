@@ -2,13 +2,86 @@ package gateway
 
 import (
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+// Set DEVBOX_KVM_TEST_CGROUP_ROOT to a private, empty worker subtree with
+// memory and pids delegated to exercise the kernel's real worker accounting.
+func TestLinuxCgroupResidentAnon(t *testing.T) {
+	t.Parallel()
+	const allocation = 32 << 20
+	if os.Getenv("DEVBOX_KVM_CGROUP_HELPER") == "1" {
+		// Match the worker's dump policy before committing anonymous pages.
+		if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+			t.Fatal(err)
+		}
+		pages := make([]byte, allocation)
+		for i := 0; i < len(pages); i += os.Getpagesize() {
+			pages[i] = 1
+		}
+		if err := os.Mkdir("ready", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		runtime.KeepAlive(pages)
+
+		return
+	}
+	root := os.Getenv("DEVBOX_KVM_TEST_CGROUP_ROOT")
+	if root == "" {
+		t.Skip("set DEVBOX_KVM_TEST_CGROUP_ROOT to a delegated cgroup v2 worker root")
+	}
+	m := &Manager{
+		config:  ManagerConfig{CgroupRoot: root, MemoryMiB: 256},
+		cgroups: linuxVMCgroupFactory{},
+		active:  1,
+	}
+	cmd := exec.CommandContext(t.Context(), "/proc/self/exe", "-test.run=^TestLinuxCgroupResidentAnon$")
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"DEVBOX_KVM_CGROUP_HELPER=1"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := m.startConfinedWorker(cmd, testCgroupVMID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := errors.Join(input.Close(), cmd.Wait(), m.cleanupWorker(group)); err != nil {
+			t.Error(err)
+		}
+	}()
+	managerWaitFile(t, filepath.Join(cmd.Dir, "ready"))
+	// A second reservation fits only if the first worker's RAM is credited.
+	m.processes = map[*managedProcess]struct{}{{cmd: cmd, cgroup: group}: {}}
+	m.memoryBudget = 2 * workerMemoryLimit(m.config)
+	total := m.memoryBudget + hostMemoryHeadroom
+	m.readMemory = func() (hostMemory, error) {
+		return hostMemory{Total: total, Available: total - allocation/2}, nil
+	}
+	// Allow for a short delay while the kernel updates memory.stat.
+	deadline := time.Now().Add(3 * time.Second)
+	for err := m.checkMemory(); err != nil; err = m.checkMemory() {
+		if time.Now().After(deadline) {
+			used, readErr := group.ResidentAnon()
+			t.Fatalf("second VM admission: %v (resident bytes %d, read error %v)", err, used, readErr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
 
 func TestLinuxCgroupControlFiles(t *testing.T) {
 	t.Parallel()

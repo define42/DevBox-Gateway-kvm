@@ -49,7 +49,7 @@ func TestManagerPreservesQCOW2CapacityAcrossReload(t *testing.T) {
 			})
 			reopened.workerBinary = manager.workerBinary
 			reopened.cgroups = testCgroupFactory{}
-			reopened.readMemory, reopened.readResident = manager.readMemory, manager.readResident
+			reopened.readMemory = manager.readMemory
 			loaded, err := reopened.GetAny(t.Context(), vm.ID)
 			if err != nil || loaded.DiskSizeBytes != want {
 				t.Fatalf("loaded disk capacity = %d, %v; want %d", loaded.DiskSizeBytes, err, want)

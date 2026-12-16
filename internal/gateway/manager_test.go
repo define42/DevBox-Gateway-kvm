@@ -69,7 +69,6 @@ func newTestManager(t *testing.T, behavior string) *Manager {
 	// Helper children do not allocate guest RAM; keep lifecycle tests independent
 	// of the test host and its cgroup memory limit.
 	manager.cgroups = testCgroupFactory{}
-	manager.readResident = func(int) (uint64, error) { return 0, nil }
 	manager.readMemory = func() (hostMemory, error) {
 		return hostMemory{Total: 64 << 30, Available: 32 << 30}, nil
 	}
@@ -212,7 +211,6 @@ func TestManagerReloadWithoutConfiguredBaseImage(t *testing.T) {
 			reopened.workerBinary = m.workerBinary
 			reopened.cgroups = testCgroupFactory{}
 			reopened.readMemory = m.readMemory
-			reopened.readResident = m.readResident
 			if err := reopened.Start(t.Context(), vm.Owner, vm.ID); err != nil {
 				t.Fatalf("start an existing VM without its source template: %v", err)
 			}
@@ -737,7 +735,6 @@ func TestManagerH264QPWorkerConfiguration(t *testing.T) {
 			}
 			m.workerBinary = managerTestWorker(t, "graceful")
 			m.cgroups = testCgroupFactory{}
-			m.readResident = func(int) (uint64, error) { return 0, nil }
 			m.readMemory = func() (hostMemory, error) {
 				return hostMemory{Total: 64 << 30, Available: 32 << 30}, nil
 			}

@@ -21,8 +21,7 @@ var (
 
 // checkMemory runs with m.mu held immediately before reserving an active slot.
 // Charging full guest RAM prevents untouched mmap pages and concurrent starts
-// from appearing free. Reservations remain until child exit, including failed
-// starts and shutdowns still waiting for the child to stop.
+// from appearing free. Reservations remain until cgroup cleanup succeeds.
 func (m *Manager) checkMemory() error {
 	if m.isolationErr != nil {
 		return m.isolationErr
@@ -34,12 +33,11 @@ func (m *Manager) checkMemory() error {
 	// committed pages against an earlier free-memory snapshot.
 	var resident uint64
 	for run := range m.processes {
-		used, err := m.readResident(run.cmd.Process.Pid)
+		// Unavailable accounting leaves the full reservation outstanding.
+		used, err := run.cgroup.ResidentAnon()
 		if err == nil {
 			resident += min(used, charge)
 		}
-		// If a child exits or its accounting cannot be read, credit no pages.
-		// Its full reservation remains until watch observes process exit.
 	}
 	memory, err := m.readMemory()
 	if err != nil {

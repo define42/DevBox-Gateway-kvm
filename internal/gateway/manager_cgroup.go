@@ -39,6 +39,7 @@ var (
 type workerCgroup interface {
 	Apply(*syscall.SysProcAttr) error
 	CloseFD() error
+	ResidentAnon() (uint64, error)
 	Cleanup() error
 }
 
