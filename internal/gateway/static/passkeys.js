@@ -176,7 +176,7 @@
       }
       const confirmation = {
         "remove-key": "Remove this passkey and sign out all your sessions?",
-        recover: "Revoke all keys and sessions for " + name + " and issue a new invitation?",
+        "replace-invitation": "Replace the invitation for " + name + "? The previous code will stop working.",
         disable: "Disable " + name + " and end their sessions?",
         "reset-rdp": "Reset this RDP password and end active connections to the selected desktop?",
       }[action];

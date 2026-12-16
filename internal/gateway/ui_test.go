@@ -107,9 +107,52 @@ func TestSecurityPageScopesAccountAndDesktopControls(t *testing.T) {
 			t.Fatalf("%s: wrong controls for minimum required key count", user)
 		}
 		admin := user == "operator"
-		if strings.Contains(body, "/security/invite") != admin || strings.Contains(body, "/security/recover") != admin ||
+		if strings.Contains(body, "/security/invite") != admin || strings.Contains(body, "/security/recover") ||
+			strings.Contains(body, "/security/replace-invitation") ||
 			strings.Contains(body, "secret-work") || strings.Contains(body, "my-work") != (user == "alice") {
 			t.Fatalf("%s: account or desktop access leaked across roles", user)
 		}
+	}
+}
+
+func TestSecurityPageOffersReplacementOnlyBeforeEnrollment(t *testing.T) {
+	t.Parallel()
+	s := securityServer(t)
+	admin := securityLogin(t, s, "operator")
+	user := securityLogin(t, s, "alice")
+	db := s.config.Accounts
+	code, err := db.Invite(t.Context(), admin.account, "pending", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := db.Enrollment(t.Context(), code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Invite(t.Context(), admin.account, "next-admin", true); err != nil {
+		t.Fatal(err)
+	}
+	const action = `action="/security/replace-invitation"`
+	for _, viewer := range []securityClient{admin, user} {
+		page := webRequest(s, http.MethodGet, "/security", viewer.raw, nil)
+		body := page.Body.String()
+		if page.Code != http.StatusOK || strings.Contains(body, "/security/recover") || strings.Contains(body, code) {
+			t.Fatal("account settings exposed recovery or an invitation code")
+		}
+		if viewer.account.IsAdmin {
+			target := action + ` data-security="replace-invitation"><input type="hidden" name="id" value="` + pending.ID + `"`
+			if strings.Count(body, action) != 1 || !strings.Contains(body, target) {
+				t.Fatal("expected a replacement form only for the pending regular user")
+			}
+		} else if strings.Contains(body, action) || strings.Contains(body, pending.ID) {
+			t.Fatal("regular user could see pending invitations")
+		}
+	}
+	if _, err := db.AddKey(t.Context(), pending.ID, code, pending.Version, accountStoreKey(4)); err != nil {
+		t.Fatal(err)
+	}
+	page := webRequest(s, http.MethodGet, "/security", admin.raw, nil)
+	if page.Code != http.StatusOK || strings.Contains(page.Body.String(), action) {
+		t.Fatal("invitation replacement is still available after enrollment")
 	}
 }

@@ -59,7 +59,7 @@ CREATE TABLE settings (
     schema_version INTEGER NOT NULL,
     rp_id TEXT
 ) STRICT;
-INSERT INTO settings (singleton, schema_version) VALUES (1, 1);
+INSERT INTO settings (singleton, schema_version) VALUES (1, 2);
 CREATE TABLE accounts (
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL UNIQUE,
@@ -154,23 +154,33 @@ func OpenAccountsContext(ctx context.Context, dataDir string, initialize bool) (
 }
 
 func (a *Accounts) checkSchema(ctx context.Context, initialize bool) error {
-	if initialize {
-		return a.write(ctx, func(tx *sql.Tx) error {
+	return a.write(ctx, func(tx *sql.Tx) error {
+		if initialize {
 			_, err := tx.ExecContext(ctx, accountsSchema)
 
 			return err
-		})
-	}
-	var version int
-	err := a.db.QueryRowContext(ctx, "SELECT schema_version FROM settings WHERE singleton=1").Scan(&version)
-	if err != nil {
-		return err
-	}
-	if version != 1 {
-		return fmt.Errorf("unsupported schema version %d: %w", version, ErrInvalid)
-	}
+		}
+		var version int
+		row := tx.QueryRowContext(ctx, "SELECT schema_version FROM settings WHERE singleton=1")
+		if err := row.Scan(&version); err != nil {
+			return err
+		}
+		switch version {
+		case 1:
+			// Both web and console recovery advanced the account version.
+			// Invalidate outstanding regular-user recovery codes and prevent
+			// an older gateway from reopening the upgraded store.
+			_, err := tx.ExecContext(ctx, `DELETE FROM account_invites WHERE account_id IN
+				(SELECT id FROM accounts WHERE admin=0 AND version>1);
+				UPDATE settings SET schema_version=2 WHERE singleton=1;`)
 
-	return nil
+			return err
+		case 2:
+			return nil
+		default:
+			return fmt.Errorf("unsupported schema version %d: %w", version, ErrInvalid)
+		}
+	})
 }
 
 func (a *Accounts) Close() error { return a.db.Close() }
@@ -275,11 +285,22 @@ type accountSummary struct {
 	ID, Username              string
 	IsAdmin, Disabled, Active bool
 	KeyCount                  int
+	CanReplaceInvitation      bool
 }
+
+// Only the first, unused invitation is replaceable from the web. Recovery
+// and disablement advance version even when no keys remain. Check the same
+// eligibility in the UI and in the transaction that rotates the code.
+const replaceableInvitations = `SELECT a.id FROM accounts a
+    JOIN account_invites i ON i.account_id=a.id
+    WHERE a.admin=0 AND a.disabled=0 AND a.version=1
+      AND NOT EXISTS (SELECT 1 FROM account_keys WHERE account_id=a.id)
+      AND a.id NOT IN (SELECT account_id FROM vm_access)`
 
 func (a *Accounts) List(ctx context.Context) ([]accountSummary, error) {
 	rows, err := a.db.QueryContext(ctx, `SELECT a.id, a.username, a.admin, a.disabled,
-        (SELECT count(*) FROM account_keys WHERE account_id=a.id)
+        (SELECT count(*) FROM account_keys WHERE account_id=a.id),
+        a.id IN (`+replaceableInvitations+`)
         FROM accounts a ORDER BY a.username`)
 	if err != nil {
 		return nil, err
@@ -288,7 +309,7 @@ func (a *Accounts) List(ctx context.Context) ([]accountSummary, error) {
 	var list []accountSummary
 	for rows.Next() {
 		var u accountSummary
-		if err := rows.Scan(&u.ID, &u.Username, &u.IsAdmin, &u.Disabled, &u.KeyCount); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.IsAdmin, &u.Disabled, &u.KeyCount, &u.CanReplaceInvitation); err != nil {
 			return nil, err
 		}
 		u.Active = !u.Disabled && u.KeyCount >= (Account{IsAdmin: u.IsAdmin}).requiredKeys()
@@ -420,35 +441,46 @@ func (a *Accounts) Enrollment(ctx context.Context, code string) (Account, error)
 		digest[:], time.Now().Unix()))
 }
 
-// RecoverLocal is for the local console and permits administrator recovery.
-func (a *Accounts) RecoverLocal(ctx context.Context, id string) (string, error) {
-	return a.recoverAccount(ctx, nil, id)
-}
-
-// Recover invalidates every key, invite and session version for a regular account.
-func (a *Accounts) Recover(ctx context.Context, actor Account, id string) (string, error) {
-	return a.recoverAccount(ctx, &actor, id)
-}
-
-func (a *Accounts) recoverAccount(ctx context.Context, actor *Account, id string) (string, error) {
+// ReplaceInvitation rotates an unused first code, including an expired one.
+// The enrollment transaction checks the original digest again on completion.
+func (a *Accounts) ReplaceInvitation(ctx context.Context, actor Account, id string) (string, error) {
 	var code string
 	err := a.write(ctx, func(tx *sql.Tx) error {
-		var actorID string
-		if actor != nil {
-			if err := requireAccountAdmin(ctx, tx, *actor); err != nil {
-				return err
-			}
-			actorID = actor.ID
+		if err := requireAccountAdmin(ctx, tx, actor); err != nil {
+			return err
 		}
+		result, err := tx.ExecContext(ctx, `DELETE FROM account_invites
+            WHERE account_id=? AND account_id IN (`+replaceableInvitations+`)`, id)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return ErrConflict
+		}
+		if code, err = issueEnrollment(ctx, tx, id); err != nil {
+			return err
+		}
+
+		return accountEvent(ctx, tx, actor.ID, "replace-invitation", id)
+	})
+	if err != nil {
+		return "", err
+	}
+
+	return code, nil
+}
+
+// RecoverLocal is exclusively for the offline accounts command. Its caller
+// must hold the same exclusive state-directory lock as the gateway.
+func (a *Accounts) RecoverLocal(ctx context.Context, id string) (string, error) {
+	var code string
+	err := a.write(ctx, func(tx *sql.Tx) error {
 		user, err := accountByID(ctx, tx, id)
 		if err != nil {
 			return err
 		}
 		if user.Disabled {
 			return ErrConflict
-		}
-		if actor != nil && user.IsAdmin {
-			return ErrAuthentication
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM account_keys WHERE account_id=?", id); err != nil {
 			return err
@@ -460,7 +492,7 @@ func (a *Accounts) recoverAccount(ctx context.Context, actor *Account, id string
 			return err
 		}
 
-		return accountEvent(ctx, tx, actorID, "recover", id)
+		return accountEvent(ctx, tx, "", "recover", id)
 	})
 	if err != nil {
 		return "", err

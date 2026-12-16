@@ -104,7 +104,9 @@ empty and provides no delegated subtree, so gateway startup fails.
 
 After updating this checkout, run `make gateway-docker` to rebuild the
 gateway image and recreate its container using the saved `COMPOSE_FILE`.
-Stop desktops first to let guest applications shut down cleanly.
+Stop desktops and the gateway first and back up the entire state directory.
+The [account database upgrade](gateway.md#key-management-and-recovery)
+from schema version 1 to 2 prevents older binaries from opening it.
 
 Old gateway firmware environment settings are ignored and may be removed;
 remove obsolete firmware flags from startup commands. See the
@@ -165,10 +167,12 @@ mount the attestation root certificates read-only and set both
 [authenticator policy variables](configuration.md#authentication-and-sessions).
 
 Account records, key registrations, RDP password verifiers and VM ownership
-are stored in `accounts.db` beneath the selected host storage root. For
-recovery after losing administrator access or missing the ten-minute setup
-window, shut down desktops, stop the gateway, and issue a new code. This
-revokes all previous keys and enrollment codes for the administrator.
+are stored in `accounts.db` beneath the selected host storage root. If a
+user loses all keys or an administrator misses an enrollment window, follow
+the [account recovery procedure](gateway.md#key-management-and-recovery).
+A trusted host operator must independently verify the user's identity and
+shut down the desktops first. Replace `administrator` with the affected
+username. Recovery revokes that account's previous keys and enrollment codes.
 
 ```bash
 docker compose stop gateway
@@ -176,7 +180,8 @@ docker compose run --rm gateway accounts recover -user administrator
 docker compose -f compose.yaml -f compose.cgroup.yaml up -d gateway
 ```
 
-Repeat enrollment using the new code. Keep the state directory intact.
+Give the one-time code directly to the verified user in private. They have
+ten minutes to enroll. Keep the state directory intact.
 Uploaded QCOW2 templates and their metadata are under `images/`. Each VM's
 independent QCOW2 disk is `vms/<id>/disk.img`, alongside its other per-VM state.
 The root also holds the generated gateway TLS identity and `acme/` state. The

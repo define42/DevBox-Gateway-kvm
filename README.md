@@ -180,8 +180,9 @@ Trust the [gateway certificate](docs/gateway.md#gateway-certificates-and-acme)
 on the client. Open **Register a security key**, enter the enrollment code
 and follow the prompts to register a primary and backup credential. Select
 **Sign in with a passkey**. Invite users from **Security**.
-See [accounts and security keys](docs/gateway.md#accounts-and-security-keys)
-for setup, recovery and hardware restrictions.
+Each user should register a spare passkey. If all keys are lost, a trusted
+host operator must [recover the account](docs/gateway.md#key-management-and-recovery)
+with the gateway stopped. Web administrators cannot recover enrolled accounts.
 
 1. Sign in as `administrator`, open **Admin → Base Images**, and upload a
    compatible `.qcow2` or `.qcow2.zst` desktop image. The gateway validates

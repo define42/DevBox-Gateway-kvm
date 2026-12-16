@@ -124,30 +124,52 @@ security prompt. There is no password fallback, public registration or demo acco
 
 ### Key management and recovery
 
-Open **Security** to manage up to 16 passkeys per account. Sensitive actions
-require fresh passkey verification. Register a replacement before removing a key if removal
-would leave fewer than the required number. Removing a key signs you out of
-all sessions.
+**Keep a spare passkey.** In **Security**, choose **Add a passkey** and store
+the spare separately. If you lose a key, sign in with the spare, add a
+replacement and remove the lost key. These changes require fresh passkey
+verification. Removing a key signs you out of all sessions. Each account can
+have up to 16 passkeys.
 
-An administrator can disable a different account, re-enable it or start recovery
-for a regular user. Verify the user's identity before issuing a new code. Disabling
-an account revokes sessions and pending invitations. Re-enable a disabled account
-before starting recovery. Recovery invalidates all prior keys, sessions and
-invitations for that account. The replacement code expires in ten minutes.
+**First invitations.** A web administrator can use **Replace invitation**
+only for an enabled regular user with a pending first invitation, no keys
+and no VMs. The old code stops working. Expired and replacement invitations
+can be replaced again until enrollment. Web administrators cannot recover
+enrolled accounts. Disabling an account revokes sessions and invitations.
+After re-enabling a pending account, use the console to issue a new code.
 
-Use the local recovery command for an administrator, including an expired
-first or second enrollment code. Shut down desktops, stop the gateway, and
-run as the owner of its state. For a source installation using the default path,
-run the following command and then restart the gateway.
+**Loss of all keys.** Recovery for both regular users and administrators
+requires a trusted host operator with access to the gateway state directory.
+Keep that access separate from web administration. The operator must verify
+the account holder's identity independently before issuing a code. If the
+account is disabled, have a web administrator re-enable it first.
+
+Shut down desktops and stop the gateway. The recovery command requires an
+exclusive lock on the state directory. As the state owner, use the account's
+permanent username in place of `alice`. For a source installation with the
+default state directory, run the following command.
 
 ```bash
-./devbox-kvm accounts recover -data-dir .devbox-kvm-gateway -user administrator
+./devbox-kvm accounts recover -data-dir .devbox-kvm-gateway -user alice
 ```
 
-Use the printed code for **Register a security key**. Recovery preserves
-the account ID and VM ownership. Never replace the account database to recover
-a login. The service requires the original database and an ownership record for
-each managed VM. Back up the entire private state tree while stopped.
+Restart the gateway. Deliver the printed one-time code privately and directly
+to the verified account holder. They must choose **Register a security key**
+within ten minutes. Administrators must register both keys again. Repeat the
+offline procedure if a recovery code is lost or expires, or if an administrator
+misses either enrollment window. See the [package](packages.md#install-and-configure)
+and [Docker](docker.md#start-the-gateway-with-compose) instructions.
+
+Recovery revokes the account's previous keys and codes. It preserves the
+account ID, VM ownership and both RDP and Linux passwords. Back up the entire
+private state tree while stopped. Never replace the account database to
+recover a login.
+
+**Upgrades.** Back up the stopped gateway before upgrading. The first open
+updates the account database from schema version 1 to 2. Older binaries
+reject the updated database. Original invitations and administrator codes
+remain valid until expiry. Outstanding regular-user recovery codes, including
+console codes and replaced invitations issued under version 1, are revoked.
+Use offline recovery for affected accounts.
 
 ### Restricting authenticator models
 

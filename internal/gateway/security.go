@@ -181,8 +181,8 @@ func (s *Server) securityAction(w http.ResponseWriter, r *http.Request) {
 		code, err = accounts.Invite(ctx, actor, r.PostForm.Get("username"), r.PostForm.Get("admin") == "on")
 	case "disable", "enable":
 		err = accounts.SetDisabled(ctx, actor, target, action == "disable")
-	case "recover":
-		code, err = accounts.Recover(ctx, actor, target)
+	case "replace-invitation":
+		code, err = accounts.ReplaceInvitation(ctx, actor, target)
 	case "remove-key":
 		target = sess.subject
 		var credential []byte
@@ -200,7 +200,7 @@ func (s *Server) securityAction(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if action != "invite" {
+	if action != "invite" && action != "replace-invitation" {
 		s.store.revokeAccount(target)
 	}
 	webAuthnReply(w, http.StatusOK, webAuthnResult{OK: true, Code: code})

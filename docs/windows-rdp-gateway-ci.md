@@ -55,9 +55,10 @@ programmatically instead of exercising the downloaded profile's password dialog.
    this condition. The workflow performs both operations on the Windows runner
    and does not use an HTTP proxy or follow redirects; do not download profiles
    elsewhere and pass them to CI.
-6. Start both desktops manually and prepare the browser fixture below. Do not
-   connect another viewer or use the test desktops while CI is running. The
-   account should own only these isolated test desktops.
+6. Prepare the browser fixture below on both disposable desktops. Ensure that
+   each guest can boot directly into the fullscreen test fixture, for example
+   using a test-only kiosk session. Confirm this after a reboot. The account
+   should own only these isolated test desktops.
 
 A private network or tunnel is preferable when available, but this workflow does
 not provision one. Arrange its connectivity separately; do not expose production
@@ -104,12 +105,14 @@ WebAuthn endpoints. A test passkey is a **software private key**. Use only
 isolated gateways configured to accept general passkeys. A hardware-only
 gateway should reject the fixture. Keep production hardware policy intact.
 
-Once each disposable VM is running and the browser fixture is ready, disconnect
-RDP. As an administrator, recover the ordinary test account and deliver the
-single-use enrollment code privately to the test operator. Recovery revokes
-that account's prior keys. On a trusted machine with Chrome and Node.js 20+
-installed, run the following in Bash from the checkout. Choose a new output
-file outside the checkout for each target.
+Prepare Chrome and Node.js 20+ on a trusted machine. Run the following in
+Bash from the checkout, choosing a new output file outside the checkout for
+each target. Before entering the code, have the trusted host operator verify
+the test operator's identity, shut down the desktops and perform
+[offline recovery](gateway.md#key-management-and-recovery) for the dedicated
+account. The host operator must restart the gateway and deliver the code
+directly to the test operator in private. Enroll within ten minutes.
+Recovery revokes the prior keys and preserves the VM and its RDP password.
 
 ```bash
 npm ci --prefix scripts/rdp-windows --ignore-scripts --no-audit --no-fund
@@ -123,8 +126,11 @@ unset RDP_TEST_INVITE
 
 Save the complete JSON file as the corresponding protected environment secret
 below. Remove the local file after transfer. Repeat for the bitmap gateway.
-For later manual maintenance, recover the dedicated account again, complete
-maintenance, then re-enroll the fixture and replace the saved secret.
+After recovery, use the **Admin** dashboard to start both VMs and allow the
+kiosk sessions to load. Keep other viewers disconnected during CI.
+For later manual maintenance, repeat offline recovery, enroll a regular
+passkey and complete maintenance. Repeat the procedure above to re-enroll
+the fixture and replace the saved secret.
 The workflow serializes runs so each newly created virtual authenticator can
 advance its signature counter using the current time. Use synchronized clocks.
 

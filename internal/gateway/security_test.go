@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -194,9 +195,119 @@ func (c securityClient) addKey(t *testing.T, id byte) error {
 	return err
 }
 
+func TestSecurityAdminCannotRecoverEnrolledUser(t *testing.T) {
+	t.Parallel()
+	s := securityServer(t)
+	admin := securityLogin(t, s, "operator")
+	user := securityLogin(t, s, "alice")
+	db := s.config.Accounts
+	ctx := t.Context()
+	const password = "original desktop password"
+	access := vmAccess{subject: user.account.ID, version: user.account.Version, hash: vmTestVerifier(t, password)}
+	if err := db.bindVM(ctx, VM{ID: "mine", Owner: "alice"}, access); err != nil {
+		t.Fatal(err)
+	}
+	grant, conn := user.pending(t, "mine")
+	form := url.Values{"id": {user.account.ID}}
+	admin.post(t, "recover", admin.verify(t), form, 404)
+	admin.post(t, "replace-invitation", admin.verify(t), form, 409)
+
+	got, err := db.ByID(ctx, user.account.ID)
+	if err != nil || !reflect.DeepEqual(got, user.account) {
+		t.Fatalf("rejected recovery changed the user's account or keys: %v", err)
+	}
+	if _, _, ok := s.store.session(user.raw, user.session.clientIP); !ok {
+		t.Fatal("rejected recovery revoked the user's browser session")
+	}
+	if conn.Err() != nil || !s.store.claimGrant(grant, user.session.clientIP) {
+		t.Fatal("rejected recovery revoked the user's RDP access")
+	}
+	if err := db.verifyRDP(ctx, user.session, "mine", rdpCredentials{Username: "alice", Password: password}); err != nil {
+		t.Fatalf("rejected recovery changed the VM binding or password: %v", err)
+	}
+}
+
+func TestSecurityReplaceFirstInvitation(t *testing.T) {
+	t.Parallel()
+	s := securityServer(t)
+	admin := securityLogin(t, s, "operator")
+	user := securityLogin(t, s, "alice")
+	db := s.config.Accounts
+	ctx := t.Context()
+	code, err := db.Invite(ctx, admin.account, "bob", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := db.Enrollment(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const action = "replace-invitation"
+	user.post(t, action, user.verify(t), url.Values{"id": {pending.ID}}, 403)
+	form := url.Values{"id": {pending.ID}}
+	admin.post(t, action, "", form, 403)
+	proof := admin.verify(t)
+	body := admin.post(t, action, proof, form, 200)
+	var result webAuthnResult
+	if err := json.Unmarshal([]byte(body), &result); err != nil || result.Code == "" || result.Code == code {
+		t.Fatal("expected a fresh invitation")
+	}
+	admin.post(t, action, proof, form, 403)
+	if _, err := db.Enrollment(ctx, code); !errors.Is(err, ErrAuthentication) {
+		t.Fatal("old invitation remained usable")
+	}
+	key := accountStoreKey(4)
+	if _, err := db.AddKey(ctx, pending.ID, code, pending.Version, key); !errors.Is(err, ErrAuthentication) {
+		t.Fatal("a registration started before replacement could still finish")
+	}
+	replacement, err := db.Enrollment(ctx, result.Code)
+	if err != nil || replacement.ID != pending.ID || replacement.Active() {
+		t.Fatalf("replacement did not preserve the pending account: %v", err)
+	}
+	if _, err := db.AddKey(ctx, replacement.ID, result.Code, replacement.Version, key); err != nil {
+		t.Fatal(err)
+	}
+	admin.post(t, action, admin.verify(t), form, 409)
+	securityLogin(t, s, "bob")
+}
+
+func TestSecurityCannotReplaceProtectedInvitations(t *testing.T) {
+	t.Parallel()
+	s := securityServer(t)
+	admin := securityLogin(t, s, "operator")
+	db := s.config.Accounts
+	ctx := t.Context()
+	adminCode, err := db.Invite(ctx, admin.account, "another-admin", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := db.ByName(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	consoleCode, err := db.RecoverLocal(ctx, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both accounts have zero keys. Neither is an initial regular-user invitation.
+	for _, code := range []string{adminCode, consoleCode} {
+		pending, err := db.Enrollment(ctx, code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := admin.post(t, "replace-invitation", admin.verify(t), url.Values{"id": {pending.ID}}, 409)
+		if strings.Contains(body, code) || strings.Contains(body, `"code"`) {
+			t.Fatal("rejected replacement returned an enrollment code")
+		}
+		if _, err := db.Enrollment(ctx, code); err != nil {
+			t.Fatalf("rejected replacement invalidated a protected invitation: %v", err)
+		}
+	}
+}
+
 func TestSecurityAccountRevocation(t *testing.T) {
 	t.Parallel()
-	for _, action := range []string{"disable", "recover", "remove-key"} {
+	for _, action := range []string{"disable", "remove-key"} {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()
 			s := securityServer(t)

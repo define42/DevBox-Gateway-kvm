@@ -33,7 +33,7 @@
       <div class="col-12 col-lg-6">
         <section class="card shadow-sm h-100"><div class="card-body p-4">
           <h2 class="h5">My passkeys</h2>
-          <p class="text-body-secondary">Keep a spare key in a safe place. {{if .Admin}}Administrators need two credentials. Use separate physical keys.{{else}}Keep at least one key registered.{{end}}</p>
+          <p class="text-body-secondary">{{if .Admin}}Administrators need two credentials. Use separate physical keys.{{else}}Register a spare passkey and keep it in a safe place.{{end}} If you lose a key, sign in with your spare. If you lose all your keys, contact the host operator.</p>
           <ul class="list-group list-group-flush mb-3">
             {{range .Security.Keys}}<li class="list-group-item px-0 d-flex gap-2 justify-content-between align-items-center">
               <span><i class="bi bi-key me-2" aria-hidden="true"></i>Key <code>{{.Fingerprint}}</code></span>
@@ -88,13 +88,13 @@
             {{if .Disabled}}<form method="post" action="/security/enable" data-security="enable"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-sm btn-outline-primary">Enable</button></form>
             {{else}}
               <form method="post" action="/security/disable" data-security="disable"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-sm btn-outline-danger">Disable</button></form>
-              {{if not .IsAdmin}}<form method="post" action="/security/recover" data-security="recover"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-sm btn-outline-secondary">{{if .Active}}Recover account{{else}}Replace invitation{{end}}</button></form>{{end}}
+              {{if .CanReplaceInvitation}}<form method="post" action="/security/replace-invitation" data-security="replace-invitation"><input type="hidden" name="id" value="{{.ID}}"><button class="btn btn-sm btn-outline-secondary">Replace invitation</button></form>{{end}}
             {{end}}{{end}}
             </td></tr>
         {{end}}
         </tbody>
       </table></div>
-      <p class="form-text mb-0">Recovery revokes the user’s existing keys and sessions. Administrator recovery requires access to the server console.</p>
+      <p class="form-text mb-0">You can replace an unused first invitation for a regular user. Account recovery requires access to the server console.</p>
     </div></section>
     {{end}}
   </main>

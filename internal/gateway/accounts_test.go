@@ -254,13 +254,13 @@ func TestAccountStoreLifecycle(t *testing.T) {
 	if err != nil || disabled.Active() || disabled.Version <= updated.Version {
 		t.Fatalf("disabled: %v", err)
 	}
-	if _, err = a.Recover(ctx, admin, ordinary.ID); !errors.Is(err, ErrConflict) {
+	if _, err = a.RecoverLocal(ctx, ordinary.ID); !errors.Is(err, ErrConflict) {
 		t.Fatal("recovered a disabled user")
 	}
 	if err = a.SetDisabled(ctx, admin, ordinary.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	replacement, err := a.Recover(ctx, admin, ordinary.ID)
+	replacement, err := a.RecoverLocal(ctx, ordinary.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,10 +279,11 @@ func TestAccountStoreLifecycle(t *testing.T) {
 	}
 	var events int
 	err = a.db.QueryRowContext(ctx, `SELECT count(*) FROM account_events
-            WHERE actor_id=? AND account_id=? AND action IN ('invite','recover','disable','enable')`,
-		admin.ID, ordinary.ID).Scan(&events)
+            WHERE account_id=? AND ((actor_id=? AND action IN ('invite','disable','enable'))
+                OR (actor_id='console' AND action='recover'))`,
+		ordinary.ID, admin.ID).Scan(&events)
 	if err != nil || events != 5 {
-		t.Fatalf("expected 5 admin events, got %d: %v", events, err)
+		t.Fatalf("expected 4 admin events and 1 console recovery, got %d: %v", events, err)
 	}
 }
 
@@ -309,8 +310,8 @@ func TestAccountStoreRejectsRevokedActor(t *testing.T) {
 	if err := a.SetDisabled(ctx, stale, target.ID, true); !errors.Is(err, ErrAuthentication) {
 		t.Fatal("stale administrator could disable")
 	}
-	if _, err := a.Recover(ctx, stale, target.ID); !errors.Is(err, ErrAuthentication) {
-		t.Fatal("stale administrator could recover")
+	if _, err := a.ReplaceInvitation(ctx, stale, target.ID); !errors.Is(err, ErrAuthentication) {
+		t.Fatal("stale administrator could replace an invitation")
 	}
 	if err := a.RemoveKey(ctx, stale, admin.Credentials[1].ID); !errors.Is(err, ErrAuthentication) {
 		t.Fatal("stale actor could remove another key")
@@ -428,14 +429,14 @@ func checkStorePrivileges(t *testing.T, a *Accounts, admin, ordinary Account) {
 	if _, err = a.Invite(ctx, forged, "other", true); !errors.Is(err, ErrAuthentication) {
 		t.Fatal("regular user could invite an admin")
 	}
-	if _, err = a.Recover(ctx, Account{}, ordinary.ID); !errors.Is(err, ErrAuthentication) {
-		t.Fatal("empty browser actor could invoke local recovery")
+	if _, err = a.ReplaceInvitation(ctx, Account{}, ordinary.ID); !errors.Is(err, ErrAuthentication) {
+		t.Fatal("empty browser actor could replace an invitation")
 	}
 	if err = a.SetDisabled(ctx, admin, admin.ID, true); !errors.Is(err, ErrConflict) {
 		t.Fatal("disabled last admin")
 	}
-	if _, err = a.Recover(ctx, admin, admin.ID); !errors.Is(err, ErrAuthentication) {
-		t.Fatal("web recovery of admin")
+	if _, err = a.ReplaceInvitation(ctx, admin, admin.ID); !errors.Is(err, ErrConflict) {
+		t.Fatal("administrator invitation replaced")
 	}
 	if err = a.SetDisabled(ctx, ordinary, admin.ID, true); !errors.Is(err, ErrAuthentication) {
 		t.Fatal("ordinary user disabled an admin")
@@ -445,5 +446,122 @@ func checkStorePrivileges(t *testing.T, a *Accounts, admin, ordinary Account) {
 	}
 	if err = a.RemoveKey(ctx, ordinary, ordinary.Credentials[0].ID); !errors.Is(err, ErrConflict) {
 		t.Fatal("regular user lost their only credential")
+	}
+}
+
+func TestAccountStoreRecoveryUpgrade(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "state")
+	old := testAccountStore(t, dir, true)
+	admin := enrollStoreUser(t, old, Account{}, "operator", 1)
+	user := enrollStoreUser(t, old, admin, "alice", 3)
+	vm := VM{ID: "desktop", Owner: user.Username}
+	const password = "original desktop password"
+	access := vmAccess{subject: user.ID, version: user.Version, hash: vmTestVerifier(t, password)}
+	if err := old.bindVM(ctx, vm, access); err != nil {
+		t.Fatal(err)
+	}
+	first, err := old.Invite(ctx, admin, "bob", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// V1 used the same storage format for web and console recovery.
+	legacy, err := old.RecoverLocal(ctx, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.ExecContext(ctx, "UPDATE settings SET schema_version=1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db := testAccountStore(t, dir, false)
+	if _, err := db.Enrollment(ctx, legacy); !errors.Is(err, ErrAuthentication) {
+		t.Fatalf("legacy recovery code survived upgrade: %v", err)
+	}
+	if _, err := db.Enrollment(ctx, first); err != nil {
+		t.Fatalf("unrelated first invitation invalidated: %v", err)
+	}
+	if _, err := db.ReplaceInvitation(ctx, admin, user.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("could replace a recovery code after upgrade: %v", err)
+	}
+	code, err := db.RecoverLocal(ctx, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := testAccountStore(t, dir, false)
+	pending, err := restarted.Enrollment(ctx, code)
+	if err != nil || pending.ID != user.ID || pending.Active() {
+		t.Fatalf("new console recovery did not survive restart: %v", err)
+	}
+	if _, err := restarted.AddKey(ctx, pending.ID, code, pending.Version, accountStoreKey(4)); err != nil {
+		t.Fatal(err)
+	}
+	if restarted.current(ctx, vmTestSession(user)) {
+		t.Fatal("original session remained valid after recovery")
+	}
+	credentials := rdpCredentials{Username: user.Username, Password: password}
+	if err := restarted.verifyRDP(ctx, vmTestSession(pending), vm.ID, credentials); err != nil {
+		t.Fatalf("offline recovery lost VM ownership or reset its password: %v", err)
+	}
+}
+
+func TestAccountStoreFirstInvitationRotation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "state")
+	db := testAccountStore(t, dir, true)
+	other := testAccountStore(t, dir, false)
+	admin := enrollStoreUser(t, db, Account{}, "operator", 1)
+	code, err := db.Invite(ctx, admin, "alice", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := other.Enrollment(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.db.ExecContext(ctx, "UPDATE account_invites SET expires=0 WHERE account_id=?", pending.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err = db.ReplaceInvitation(ctx, admin, pending.ID)
+	if err != nil {
+		t.Fatalf("could not replace expired first invitation: %v", err)
+	}
+
+	// Either the original enrollment finishes or the administrator rotates
+	// the still-unused code. Both cannot commit, even on separate connections.
+	registered := make(chan error, 1)
+	go func() {
+		_, err := other.AddKey(ctx, pending.ID, code, pending.Version, accountStoreKey(3))
+		registered <- err
+	}()
+	replacement, rotationErr := db.ReplaceInvitation(ctx, admin, pending.ID)
+	registrationErr := <-registered
+	wantEvents := 1
+	if registrationErr == nil {
+		if !errors.Is(rotationErr, ErrConflict) || replacement != "" {
+			t.Fatalf("invitation rotated after enrollment: %v", rotationErr)
+		}
+	} else {
+		if !errors.Is(registrationErr, ErrAuthentication) || rotationErr != nil {
+			t.Fatalf("enrollment and rotation: %v, %v", registrationErr, rotationErr)
+		}
+		if _, err := other.AddKey(ctx, pending.ID, replacement, pending.Version, accountStoreKey(3)); err != nil {
+			t.Fatal(err)
+		}
+		wantEvents++
+	}
+	var events int
+	err = db.db.QueryRowContext(ctx, `SELECT count(*) FROM account_events
+        WHERE actor_id=? AND action='replace-invitation' AND account_id=?`, admin.ID, pending.ID).Scan(&events)
+	if err != nil || events != wantEvents {
+		t.Fatalf("invitation events = %d, expected %d: %v", events, wantEvents, err)
 	}
 }

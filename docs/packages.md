@@ -87,9 +87,22 @@ sudo journalctl -u devbox-kvm -f
 
 Trust the configured certificate, open the HTTPS address and select
 **Register a security key**. [Enroll the primary and backup administrator keys](gateway.md#accounts-and-security-keys)
-and sign in with a passkey. For a lost key or expired enrollment code,
-stop the service and run `sudo -u devbox-kvm devbox-kvm accounts recover -data-dir /var/lib/devbox-kvm -user administrator`,
-then restart and enroll again. Recovery revokes all existing keys for that account.
+and sign in with a passkey.
+
+If a user loses all keys or an administrator misses an enrollment window,
+follow the [account recovery procedure](gateway.md#key-management-and-recovery).
+A trusted host operator must independently verify the user's identity and
+shut down the desktops first. Replace `administrator` with the affected
+username. This revokes all previous keys and enrollment codes for that account.
+
+```bash
+sudo systemctl stop devbox-kvm
+sudo -u devbox-kvm devbox-kvm accounts recover -data-dir /var/lib/devbox-kvm -user administrator
+sudo systemctl start devbox-kvm
+```
+
+Give the one-time code privately to the verified user for enrollment within
+ten minutes.
 
 Upload a compatible `.qcow2` or `.qcow2.zst` desktop image under **Admin → Base Images**,
 then follow the [desktop workflow](gateway.md#create-and-connect-to-a-desktop).
@@ -177,7 +190,9 @@ for the image, disk, firmware, and credential files stored there.
 
 For upgrades of a FIDO2 installation, verify the new download, shut down
 desktops, stop the service and back up the entire state directory including
-`accounts.db` before replacing the package.
+`accounts.db` before replacing the package. The first open upgrades schema
+version 1 to 2 and revokes pending regular-user recovery codes. Older binaries
+reject the updated database. See [account recovery](gateway.md#key-management-and-recovery).
 
 ```bash
 sudo systemctl stop devbox-kvm
