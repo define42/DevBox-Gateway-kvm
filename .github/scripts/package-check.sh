@@ -37,8 +37,11 @@ def check(dist):
         require(internal or kind in {"Linux Package", "Checksum"},
                 f"unexpected release artifact: {kind} {artifact['name']}")
     checksums = [a for a in artifacts if a["type"] == "Checksum"]
-    require(len(checksums) == 1, "expected one package checksum file")
+    require(len(checksums) == 1 and checksums[0]["name"] == "checksums.txt",
+            "expected one package checksum file named checksums.txt")
     package_names = {a["name"] for a in packages}
+    for name in package_names:
+        require("~" not in name, f"GitHub would rename this package after checksumming: {name}")
     checksum_names = set()
     for line in (dist / checksums[0]["name"]).read_text().splitlines():
         digest, name = line.split(maxsplit=1)
@@ -93,6 +96,14 @@ def check(dist):
 
     with tempfile.TemporaryDirectory(prefix="devbox-package-check-") as temporary:
         root = Path(temporary)
+        # Follow docs/packages.md with just one downloaded package at a time.
+        for package in (deb, rpm):
+            download = root / package.suffix[1:]
+            download.mkdir()
+            (download / package.name).symlink_to(package)
+            (download / "checksums.txt").symlink_to(dist / "checksums.txt")
+            run("sha256sum", "--check", "--ignore-missing", "checksums.txt", cwd=download)
+
         control = root / "control"
         subprocess.run(["dpkg-deb", "--control", str(deb), str(control)], check=True)
         conffiles = (control / "conffiles").read_text().splitlines()

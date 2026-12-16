@@ -352,6 +352,20 @@ jobs:
         GORELEASER_CURRENT_TAG: ${{ steps.version.outputs.tag }}
         GORELEASER_PREVIOUS_TAG: ${{ steps.version.outputs.previous }}
 
+    - name: Verify the uploaded package names and checksums
+      if: steps.existing.outputs.published != 'true'
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        RELEASE_TAG: ${{ steps.version.outputs.tag }}
+      shell: bash
+      run: |
+        download=$(mktemp -d)
+        gh release download "$RELEASE_TAG" --dir "$download"
+        cmp dist/checksums.txt "$download/checksums.txt"
+        # Both packages must be present under the exact names in the manifest.
+        cd "$download"
+        sha256sum --check --strict checksums.txt
+
     - name: Publish completed release
       if: steps.existing.outputs.published != 'true'
       env:

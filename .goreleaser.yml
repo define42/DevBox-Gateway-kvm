@@ -28,7 +28,9 @@ archives:
 nfpms:
 - id: native
   package_name: devbox-kvm
-  file_name_template: '{{ .ConventionalFileName }}'
+  # GitHub changes ~ to . in uploaded filenames. Do it before checksumming
+  # while preserving the version inside each package.
+  file_name_template: '{{ replace .ConventionalFileName "~" "." }}'
   vendor: define42
   homepage: https://github.com/define42/DevBox-Gateway-kvm
   maintainer: define42 <define42@users.noreply.github.com>
