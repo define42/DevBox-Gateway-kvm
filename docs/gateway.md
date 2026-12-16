@@ -766,6 +766,10 @@ cgroup controls.
 The gateway requires state directories owned by its host account with no access
 for other users, normally mode 0700. State files are private regular files,
 normally mode 0600. Only one gateway may own a state directory at a time.
+After host checks, `serve` takes the exclusive lock before opening the account
+database or preparing TLS. A second launch against a locked directory exits
+without changing the certificate, private key or account database. The gateway
+retains the lock until worker cleanup and account database shutdown finish.
 
 | Path under `DATA_ROOT_DIR` | Contents |
 | --- | --- |

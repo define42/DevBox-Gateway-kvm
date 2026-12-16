@@ -218,12 +218,55 @@ func TestManagerReloadWithoutConfiguredBaseImage(t *testing.T) {
 	}
 }
 
+func TestGatewayStateTransfersToManager(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	cfg := managerTestConfig(t)
+	if err := testAccountStore(t, cfg.DataDir, true).Close(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := OpenGatewayState(ctx, cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	if _, err := state.NewManager(ManagerConfig{DataDir: t.TempDir()}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("accepted a different state directory: %v", err)
+	}
+	m, err := state.NewManager(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := state.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenGatewayState(ctx, cfg.DataDir); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("manager lost the startup lock: %v", err)
+	}
+	accounts := m.Accounts()
+	if err := accounts.db.PingContext(ctx); err != nil {
+		t.Fatalf("manager lost the account store: %v", err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.db.PingContext(ctx); err == nil {
+		t.Fatal("account store still open after shutdown")
+	}
+	reopened, err := OpenGatewayState(ctx, cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+}
+
 func TestManagerCloseReleasesDuplicatedLock(t *testing.T) {
 	t.Parallel()
 	m := newTestManager(t, "graceful")
 	// A child between fork and exec holds the same open file description even
 	// when the descriptor is close-on-exec. Keep that reference alive explicitly.
-	inherited, err := unix.FcntlInt(m.lock.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	inherited, err := unix.FcntlInt(m.state.lock.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

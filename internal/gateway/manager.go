@@ -68,7 +68,7 @@ type Manager struct {
 	isolationErr error                        // Protected by mu; failed cleanup blocks subsequent launches.
 	processes    map[*managedProcess]struct{} // Started children, protected by mu.
 	closed       bool
-	lock         *os.File
+	state        GatewayState
 	jobs         sync.WaitGroup
 	imageMu      sync.RWMutex
 	images       map[string]Image
@@ -137,27 +137,96 @@ type managedProcess struct {
 	cgroup      workerCgroup
 }
 
+// GatewayState holds the exclusive lock and the account store opened under it.
+type GatewayState struct {
+	lock     *os.File
+	accounts *Accounts
+}
+
+// OpenGatewayState locks existing state before opening the database or preparing TLS.
+// The caller must Close the state unless it transfers ownership to a manager.
+func OpenGatewayState(ctx context.Context, dataDir string) (*GatewayState, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if dataDir == "" {
+		return nil, ErrInvalid
+	}
+	dir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := LockStateDirectory(dir, false)
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := OpenAccountsContext(ctx, dir, false)
+	if err != nil {
+		return nil, errors.Join(err, releaseManagerLock(lock))
+	}
+
+	return &GatewayState{lock: lock, accounts: accounts}, nil
+}
+
+// Close releases the lock after closing the database. After transfer it is a no-op.
+func (s *GatewayState) Close() error {
+	if s.lock == nil {
+		return nil
+	}
+	var err error
+	if s.accounts != nil {
+		err = s.accounts.Close()
+	}
+	err = errors.Join(err, releaseManagerLock(s.lock))
+	*s = GatewayState{}
+
+	return err
+}
+
+// NewManager transfers the lock and account store to the manager on success.
+func (s *GatewayState) NewManager(config ManagerConfig) (*Manager, error) {
+	if err := normalizeManagerConfig(&config); err != nil {
+		return nil, err
+	}
+	if s.lock == nil || filepath.Dir(s.lock.Name()) != config.DataDir {
+		return nil, fmt.Errorf("manager requires the locked state directory: %w", ErrInvalid)
+	}
+	config.Accounts = s.accounts
+
+	return s.startManager(config)
+}
+
 // NewManager opens an exclusively owned state directory and loads saved VMs.
 // The caller must call Close to stop children and release the state-directory lock.
 func NewManager(config ManagerConfig) (*Manager, error) {
 	if err := normalizeManagerConfig(&config); err != nil {
 		return nil, err
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("locate current executable: %w", err)
-	}
 	lock, err := LockStateDirectory(config.DataDir, true)
 	if err != nil {
 		return nil, err
 	}
+	state := GatewayState{lock: lock}
+	m, err := state.startManager(config)
+	if err != nil {
+		return nil, errors.Join(err, state.Close())
+	}
+
+	return m, nil
+}
+
+func (s *GatewayState) startManager(config ManagerConfig) (*Manager, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("locate current executable: %w", err)
+	}
 	if err := prepareManagerFirmware(config.DataDir); err != nil {
-		return nil, errors.Join(err, releaseManagerLock(lock))
+		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
 		config: config, workerBinary: executable, vms: make(map[string]*managedVM), images: make(map[string]Image),
-		imageImports: make(chan struct{}, 1), lock: lock, ctx: ctx, cancel: cancel,
+		imageImports: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 		readMemory: readHostMemory,
 		storage:    storageAdmission{probe: readStorageSpace},
 		cgroups:    linuxVMCgroupFactory{},
@@ -167,22 +236,26 @@ func NewManager(config ManagerConfig) (*Manager, error) {
 		if err := m.cgroups.Validate(config.CgroupRoot); err != nil {
 			cancel()
 
-			return nil, errors.Join(err, releaseManagerLock(lock))
+			return nil, err
 		}
 	}
 	if err := m.loadImages(); err != nil {
 		cancel()
 
-		return nil, errors.Join(err, releaseManagerLock(lock))
+		return nil, err
 	}
 	if err := m.load(); err != nil {
 		cancel()
 
-		return nil, errors.Join(err, releaseManagerLock(lock))
+		return nil, err
 	}
+	m.state, *s = *s, GatewayState{}
 
 	return m, nil
 }
+
+// Accounts returns the store shared by the VM manager and the gateway server.
+func (m *Manager) Accounts() *Accounts { return m.config.Accounts }
 
 // LockStateDirectory serializes offline account administration with a running manager.
 // The caller must close the returned file to release the exclusive lock.
@@ -1032,7 +1105,7 @@ func (m *Manager) Close() error {
 			m.mu.Lock()
 			isolationErr := m.isolationErr
 			m.mu.Unlock()
-			finished <- errors.Join(isolationErr, releaseManagerLock(m.lock))
+			finished <- errors.Join(isolationErr, m.state.Close())
 		}()
 		// Child exit precedes final metadata persistence. Give host cleanup its
 		// own bounded wait instead of reusing the guest's graceful-stop timeout.

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/define42/DevBox-Gateway-kvm/internal/cert"
@@ -37,25 +38,31 @@ func runServeWithHostCheck(
 		return err
 	}
 	manager, config := options.manager, options.gateway
-	accounts, err := gateway.OpenAccountsContext(ctx, manager.DataDir, false)
+	state, err := gateway.OpenGatewayState(ctx, manager.DataDir)
 	if err != nil {
+		// Contention is temporary. Keep it separate from host setup failures.
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
 		if errors.Is(err, os.ErrNotExist) {
 			err = fmt.Errorf("%w (run accounts init on first setup)", err)
 		}
 
-		return fmt.Errorf("%w: open gateway accounts: %w", errHostRequirements, err)
+		return fmt.Errorf("%w: open gateway state: %w", errHostRequirements, err)
 	}
-	defer func() { serveErr = errors.Join(serveErr, accounts.Close()) }()
-	config.Accounts, manager.Accounts = accounts, accounts
+	defer func() { serveErr = errors.Join(serveErr, state.Close()) }()
 	if err := serveIdentity(manager.DataDir, &config, options.certificates); err != nil {
 		return err
 	}
-	defer config.TLSManager.Close()
-	backend, err := gateway.NewManager(manager)
+	backend, err := state.NewManager(manager)
 	if err != nil {
+		config.TLSManager.Close()
+
 		return err
 	}
 	defer func() { serveErr = errors.Join(serveErr, backend.Close()) }()
+	defer config.TLSManager.Close()
+	config.Accounts = backend.Accounts()
 	config.Backend = backend
 	//nolint:contextcheck // Persist RP binding at startup before serving a cancellable request.
 	server, err := gateway.New(config)

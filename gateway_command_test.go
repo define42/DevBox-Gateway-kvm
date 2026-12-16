@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/define42/DevBox-Gateway-kvm/internal/cert"
@@ -93,6 +94,83 @@ func TestGatewayCommandRejectsUnsafeConfiguration(t *testing.T) {
 			t.Fatalf("invalid password accepted: %v", err)
 		}
 	}
+}
+
+//nolint:paralleltest // clearServeEnvironment changes the process environment.
+func TestServeRejectsLockedStateBeforeAccountsAndTLS(t *testing.T) {
+	clearServeEnvironment(t)
+	ctx := t.Context()
+	rejectLocked := func(dir string) {
+		t.Helper()
+		lock, err := gateway.LockStateDirectory(dir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		args := []string{"-state", dir, "-public-address", "other.example.com:8443"}
+		err = runServeWithHostCheck(ctx, args, io.Discard, func(string) error { return nil })
+		if !errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, errHostRequirements) {
+			t.Errorf("expected state lock contention, got %v", err)
+		}
+	}
+
+	// A lock held during first setup must win over a missing accounts.db.
+	dir := filepath.Join(t.TempDir(), "gateway")
+	rejectLocked(dir)
+	if err := runAccounts(ctx, []string{"init", "-data-dir", dir, "-user", "admin"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	// The conflicting hostname would normally renew the generated certificate.
+	config := gateway.Config{PublicAddress: "gateway.example.com:8443"}
+	if err := serveIdentity(dir, &config, cert.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	defer config.TLSManager.Close()
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return data
+	}
+	before := make(map[string][]byte)
+	for _, name := range []string{"gateway.crt", "gateway.key", "accounts.db"} {
+		before[name] = read(name)
+	}
+	rejectLocked(dir)
+	for name, original := range before {
+		if !bytes.Equal(read(name), original) {
+			t.Errorf("rejected startup changed %s", name)
+		}
+	}
+}
+
+//nolint:paralleltest // clearServeEnvironment changes the process environment.
+func TestServeReleasesStateOnStartupError(t *testing.T) {
+	clearServeEnvironment(t)
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "gateway")
+	if err := runAccounts(ctx, []string{"init", "-data-dir", dir, "-user", "admin"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DATA_ROOT_DIR", dir)
+	check := func(string) error { return nil }
+	// Fail first during TLS setup and then during manager construction.
+	args := []string{"-tls-cert", "only.crt"}
+	if err := runServeWithHostCheck(ctx, args, io.Discard, check); !errors.Is(err, errCommandUsage) {
+		t.Fatalf("expected incomplete TLS configuration, got %v", err)
+	}
+	args = []string{"-image", filepath.Join(dir, "missing.qcow2")}
+	if err := runServeWithHostCheck(ctx, args, io.Discard, check); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing base image, got %v", err)
+	}
+	lock, err := gateway.LockStateDirectory(dir, false)
+	if err != nil {
+		t.Fatalf("failed startup retained the state lock: %v", err)
+	}
+	defer lock.Close()
 }
 
 func TestLocalTLSIdentityPersists(t *testing.T) {

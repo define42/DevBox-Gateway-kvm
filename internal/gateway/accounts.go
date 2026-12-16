@@ -172,7 +172,7 @@ func (a *Accounts) checkSchema(ctx context.Context, initialize bool) error {
 		})
 	}
 
-	// Startup checks existing state before the manager holds the directory lock.
+	// Opening an existing store only checks the schema version.
 	var version int
 	row := a.db.QueryRowContext(ctx, "SELECT schema_version FROM settings WHERE singleton=1")
 	if err := row.Scan(&version); err != nil {
