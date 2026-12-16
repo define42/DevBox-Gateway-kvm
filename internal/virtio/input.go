@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/define42/DevBox-Gateway-kvm/internal/guestmem"
+	"github.com/define42/DevBox-Gateway-kvm/internal/keysyms"
 	"github.com/define42/DevBox-Gateway-kvm/internal/pci"
 )
 
@@ -135,10 +136,12 @@ const (
 	keyKP3        = 81
 	keyKP0        = 82
 	keyKPDot      = 83
+	key102nd      = 86
 	keyF11        = 87
 	keyF12        = 88
 	keyKPEnter    = 96
 	keyKPSlash    = 98
+	keySysRq      = 99
 	keyHome       = 102
 	keyUp         = 103
 	keyPageUp     = 104
@@ -153,6 +156,7 @@ const (
 	keyRightAlt   = 100
 	keyLeftMeta   = 125
 	keyRightMeta  = 126
+	keyCompose    = 127 // The PC application menu key (E0 5D).
 
 	btnLeft   = 0x110
 	btnRight  = 0x111
@@ -867,6 +871,10 @@ func inputKeyCode(keysym uint32) (uint16, bool) {
 	}
 
 	code, ok := map[uint32]uint16{
+		keysyms.PrintScreen: keySysRq,
+		keysyms.Menu:        keyCompose,
+		keysyms.ISOExtra:    key102nd,
+
 		0xff08: keyBackspace,
 		0xff09: keyTab,
 		0xff0d: keyEnter,
@@ -1005,6 +1013,7 @@ func supportedKeyboardKeys() []uint16 {
 		keyF10, keyNumLock, keyScrollLock, keyF11, keyF12, keyHome, keyUp,
 		keyPageUp, keyLeft, keyRight, keyEnd, keyDown, keyPageDown,
 		keyInsert, keyDelete, keyRightCtrl, keyRightAlt, keyLeftMeta, keyRightMeta,
+		key102nd, keySysRq, keyCompose,
 		keyKP0, keyKP1, keyKP2, keyKP3, keyKP4, keyKP5, keyKP6, keyKP7, keyKP8, keyKP9,
 		keyKPEnter, keyKPMultiply, keyKPPlus, keyKPMinus, keyKPDot, keyKPSlash,
 	}

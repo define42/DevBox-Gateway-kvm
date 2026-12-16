@@ -1,8 +1,11 @@
 package iodev
 
+import "github.com/define42/DevBox-Gateway-kvm/internal/keysyms"
+
 type ps2Scan struct {
-	code     byte
-	extended bool
+	code      byte
+	extended  bool
+	fakeShift bool
 }
 
 func ps2ScanCode(keysym uint32) (ps2Scan, bool) {
@@ -15,6 +18,10 @@ func ps2ScanCode(keysym uint32) (ps2Scan, bool) {
 	}
 
 	scan, ok := map[uint32]ps2Scan{
+		keysyms.PrintScreen: {code: 0x37, extended: true},
+		keysyms.Menu:        {code: 0x5d, extended: true},
+		keysyms.ISOExtra:    {code: 0x56},
+
 		0xff08: {code: 0x0e},                 // BackSpace
 		0xff09: {code: 0x0f},                 // Tab
 		0xff0d: {code: 0x1c},                 // Return
@@ -56,7 +63,6 @@ func ps2ScanCode(keysym uint32) (ps2Scan, bool) {
 		0xffb7: {code: 0x47},                 // Keypad 7
 		0xffb8: {code: 0x48},                 // Keypad 8
 		0xffb9: {code: 0x49},                 // Keypad 9
-		0xff61: {code: 0x52, extended: true}, // Print
 		0xff13: {code: 0x45},                 // Pause, best-effort
 	}[keysym]
 
@@ -139,7 +145,28 @@ func ps2FunctionKey(n int) ps2Scan {
 	}[n]
 }
 
+// Set 1 wraps an unmodified Print Screen in synthetic E0 Shift bytes.
+// Shift or Ctrl suppresses that wrapper, and Alt selects SysRq.
+func (p *PS2Controller) printScreenScanLocked(scan ps2Scan) ps2Scan {
+	// keysDown uses bit 7 to distinguish E0-prefixed right Alt and Ctrl.
+	if p.keysDown[0x38] || p.keysDown[0xb8] {
+		return ps2Scan{code: 0x54}
+	}
+	shift := p.keysDown[0x2a] || p.keysDown[0x36]
+	ctrl := p.keysDown[0x1d] || p.keysDown[0x9d]
+	scan.fakeShift = !shift && !ctrl
+
+	return scan
+}
+
 func ps2KeySequence(makeSeq ps2Scan, down bool) []byte {
+	if makeSeq.fakeShift {
+		if down {
+			return []byte{0xe0, 0x2a, 0xe0, makeSeq.code}
+		}
+
+		return []byte{0xe0, makeSeq.code | 0x80, 0xe0, 0xaa}
+	}
 	if makeSeq.extended {
 		if down {
 			return []byte{0xe0, makeSeq.code}

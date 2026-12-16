@@ -29,6 +29,24 @@ func TestPS2OverflowPreservesPartiallyReadExtendedKey(t *testing.T) {
 	}
 }
 
+func TestPS2OverflowPreservesPrintScreenRelease(t *testing.T) {
+	t.Parallel()
+	dev := iodev.NewPS2Controller(nil, nil)
+	dev.KeyEvent(true, 0xff61) // Print Screen
+	dev.KeyEvent(true, 0xffe1) // Shift pressed after Print Screen
+	for range 2048 {
+		dev.KeyEvent(true, 'a')
+	}
+	dev.KeyEvent(false, 0xff61)
+	dev.KeyEvent(false, 0xffe1)
+	dev.KeyEvent(false, 'a')
+	data := drainBoundedPS2(t, dev, false)
+	if !bytes.HasPrefix(data, []byte{0xe0, 0x2a, 0xe0, 0x37, 0x2a}) ||
+		!bytes.HasSuffix(data, []byte{0xe0, 0xb7, 0xe0, 0xaa, 0xaa, 0x9e}) {
+		t.Fatalf("incomplete Print Screen or modifier sequence: %x", data)
+	}
+}
+
 func TestPS2OverflowPreservesMouseButtonReleases(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

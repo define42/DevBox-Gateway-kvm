@@ -1,6 +1,10 @@
 package iodev
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/define42/DevBox-Gateway-kvm/internal/keysyms"
+)
 
 const (
 	ps2DataPort   = uint64(0x60)
@@ -55,6 +59,7 @@ type PS2Controller struct {
 	// cannot consume that space, even when the guest stops reading input.
 	keysDown        [256]bool
 	keyReleaseBytes int
+	printScreenScan ps2Scan
 	// Motion can be dropped under pressure; the latest button state must still
 	// be delivered. This fixed slot is flushed as soon as a whole packet fits.
 	mousePending    [4]byte
@@ -150,14 +155,13 @@ func (p *PS2Controller) Size() uint64 {
 	return 0x5
 }
 
-// KeyEvent queues an XT Set 1 make/break sequence from an X11 keysym.
+// KeyEvent queues an XT Set 1 make/break sequence for a guest key.
 func (p *PS2Controller) KeyEvent(down bool, keysym uint32) {
 	makeSeq, ok := ps2ScanCode(keysym)
 	if !ok {
 		return
 	}
 
-	seq := ps2KeySequence(makeSeq, down)
 	key := int(makeSeq.code)
 	if makeSeq.extended {
 		key |= 0x80
@@ -169,6 +173,15 @@ func (p *PS2Controller) KeyEvent(down bool, keysym uint32) {
 		return
 	}
 
+	if keysym == keysyms.PrintScreen {
+		// Repeats and the reserved break must match the original make even
+		// when modifiers change while Print Screen is held.
+		if !p.keysDown[key] {
+			p.printScreenScan = p.printScreenScanLocked(makeSeq)
+		}
+		makeSeq = p.printScreenScan
+	}
+	seq := ps2KeySequence(makeSeq, down)
 	queueEmpty := p.queueLen == 0
 	queued := false
 	switch {

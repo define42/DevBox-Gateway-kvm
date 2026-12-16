@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"testing"
+
+	"github.com/define42/DevBox-Gateway-kvm/internal/rdp"
 )
 
 func TestInputGetDeviceHeader(t *testing.T) {
@@ -103,6 +105,33 @@ func TestInputKeyboardDeliversEvents(t *testing.T) {
 
 	if interrupts != 2 {
 		t.Fatalf("interrupts: got %d, want 2", interrupts)
+	}
+}
+
+func TestInputKeyboardRDPPhysicalKeys(t *testing.T) {
+	t.Parallel()
+	var decoder rdp.InputDecoder
+	v := NewInputKeyboard(5, nil, nil)
+	cfg := readInputConfig(v, inputCfgEvBits, evKey)
+	// Print Screen, Menu, ISO extra key, Insert, keypad multiply and backslash.
+	events, err := decoder.Decode([]byte{
+		6 << 2, 2, 0x37, 2, 0x5d, 0, 0x56, 2, 0x52, 0, 0x37, 0, 0x2b,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []inputEvent
+	for _, code := range []uint16{99, 127, 86, 110, 55, 43} {
+		if !inputBitSet(cfg[inputUnionOff:], int(code)) {
+			t.Errorf("missing evdev capability %d", code)
+		}
+		want = append(want, inputEvent{typ: evKey, code: code, value: 1}, synEvent())
+	}
+	for _, event := range events {
+		v.KeyEvent(event.Down, event.Key)
+	}
+	if !slices.Equal(v.pending, want) {
+		t.Fatalf("keyboard events = %+v, want %+v", v.pending, want)
 	}
 }
 

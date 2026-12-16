@@ -6,6 +6,8 @@ import (
 	"maps"
 	"reflect"
 	"testing"
+
+	"github.com/define42/DevBox-Gateway-kvm/internal/keysyms"
 )
 
 func slowInput(events ...[4]uint16) []byte {
@@ -339,6 +341,32 @@ func TestInputPaths(t *testing.T) {
 				t.Fatalf("second ReleaseAll = %#v", got)
 			}
 		})
+	}
+}
+
+func TestInputPhysicalKeyReleases(t *testing.T) {
+	t.Parallel()
+	// The ISO extra key and Unicode '<' can be held independently. Include
+	// the optional synthetic E0 Shift prefix sent by some Print Screen clients.
+	data := slowInput(
+		[4]uint16{4, 0, 0x56}, [4]uint16{5, 0, '<'},
+		[4]uint16{4, 0x100, 0x2a}, [4]uint16{4, 0x100, 0x37},
+		[4]uint16{4, 0x100, 0x52}, [4]uint16{4, 0x100, 0x5d},
+	)
+	var decoder InputDecoder
+	events, err := decoder.Decode(data, false)
+	if err != nil || len(events) != 5 {
+		t.Fatalf("physical keys = %+v, %v", events, err)
+	}
+	want := []InputEvent{
+		{Kind: InputKey, Key: '<'},
+		{Kind: InputKey, Key: 0xff61},
+		{Kind: InputKey, Key: 0xff63},
+		{Kind: InputKey, Key: 0xff67},
+		{Kind: InputKey, Key: keysyms.ISOExtra},
+	}
+	if got := decoder.ReleaseAll(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("disconnect releases = %+v, want %+v", got, want)
 	}
 }
 

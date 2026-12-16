@@ -299,7 +299,7 @@ type displayFrame struct {
 	publishedAt time.Time
 }
 
-// DisplayInput receives X11 keysyms and absolute pointer events from remote displays.
+// DisplayInput receives X11 keysyms, the ISO extra key and absolute pointer events.
 type DisplayInput interface {
 	KeyEvent(down bool, keysym uint32)
 	PointerEvent(buttonMask uint8, x, y uint16)

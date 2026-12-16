@@ -42,6 +42,72 @@ func TestPS2RDPKeypadScancodes(t *testing.T) {
 	}
 }
 
+func TestPS2RDPPhysicalScancodes(t *testing.T) {
+	t.Parallel()
+	const extended = 2
+	for _, test := range []struct {
+		name           string
+		flags, code    byte
+		press, release []byte
+	}{
+		{"Print Screen", extended, 0x37, []byte{0xe0, 0x2a, 0xe0, 0x37}, []byte{0xe0, 0xb7, 0xe0, 0xaa}},
+		{"Insert", extended, 0x52, []byte{0xe0, 0x52}, []byte{0xe0, 0xd2}},
+		{"Keypad Multiply", 0, 0x37, []byte{0x37}, []byte{0xb7}},
+		{"Menu", extended, 0x5d, []byte{0xe0, 0x5d}, []byte{0xe0, 0xdd}},
+		{"ISO extra key", 0, 0x56, []byte{0x56}, []byte{0xd6}},
+		{"Backslash", 0, 0x2b, []byte{0x2b}, []byte{0xab}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var decoder rdp.InputDecoder
+			dev := iodev.NewPS2Controller(nil, nil)
+			events, err := decoder.Decode([]byte{8, test.flags, test.code, test.flags | 1, test.code}, true)
+			if err != nil || len(events) != 2 {
+				t.Fatalf("decoded press and release = %+v, %v", events, err)
+			}
+			for i, want := range [][]byte{test.press, test.release} {
+				dev.KeyEvent(events[i].Down, events[i].Key)
+				assertPS2Reply(t, dev, false, want)
+			}
+		})
+	}
+}
+
+func TestPS2PrintScreenModifierRelease(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name           string
+		modifier       uint32
+		press, release []byte
+	}{
+		{"left Shift", 0xffe1, []byte{0xe0, 0x37}, []byte{0xe0, 0xb7}},
+		{"right Ctrl", 0xffe4, []byte{0xe0, 0x37}, []byte{0xe0, 0xb7}},
+		{"left Alt", 0xffe9, []byte{0x54}, []byte{0xd4}},
+		{"right Alt", 0xffea, []byte{0x54}, []byte{0xd4}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			dev := iodev.NewPS2Controller(nil, nil)
+			const printScreen = 0xff61
+			dev.KeyEvent(true, test.modifier)
+			_ = drainBoundedPS2(t, dev, false)
+			dev.KeyEvent(true, printScreen)
+			assertPS2Reply(t, dev, false, test.press)
+			dev.KeyEvent(false, test.modifier)
+			_ = drainBoundedPS2(t, dev, false)
+			// A repeat and release must match the initial modified press.
+			dev.KeyEvent(true, printScreen)
+			assertPS2Reply(t, dev, false, test.press)
+			dev.KeyEvent(false, printScreen)
+			assertPS2Reply(t, dev, false, test.release)
+			dev.KeyEvent(true, printScreen)
+			assertPS2Reply(t, dev, false, []byte{0xe0, 0x2a, 0xe0, 0x37})
+			dev.KeyEvent(false, printScreen)
+			assertPS2Reply(t, dev, false, []byte{0xe0, 0xb7, 0xe0, 0xaa})
+		})
+	}
+}
+
 func TestPS2ControllerCommandsAndPortEnablement(t *testing.T) {
 	t.Parallel()
 	dev := iodev.NewPS2Controller(nil, nil)

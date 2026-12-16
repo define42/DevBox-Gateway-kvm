@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"unicode/utf16"
+
+	"github.com/define42/DevBox-Gateway-kvm/internal/keysyms"
 )
 
 var ErrInvalidInput = errors.New("invalid RDP input")
@@ -23,9 +25,9 @@ const (
 	InputRelativePointer
 )
 
-// InputEvent uses X11 keysyms and pointer button bits for the guest input sink.
-// Bits 0, 1, and 2 are left, middle, and right;
-// bits 3 and 4 are momentary wheel up and down events. X/Y are absolute pixel
+// InputEvent uses X11 keysyms plus keysyms.ISOExtra for the guest keyboard.
+// Pointer button bits 0, 1 and 2 are left, middle and right. Bits 3 and 4
+// are momentary wheel up and down events. X/Y are absolute pixel
 // positions; DX/DY are signed relative movement, without desktop scaling.
 type InputEvent struct {
 	Kind    InputKind
@@ -258,10 +260,10 @@ func (d *InputDecoder) scan(events []InputEvent, down, extended, extended1 bool,
 	var key uint32
 	if extended {
 		key = map[uint16]uint32{
-			0x1c: 0xff8d, 0x1d: 0xffe4, 0x35: 0xffaf, 0x37: 0xff61, 0x38: 0xffea,
+			0x1c: 0xff8d, 0x1d: 0xffe4, 0x35: 0xffaf, 0x37: keysyms.PrintScreen, 0x38: 0xffea,
 			0x47: 0xff50, 0x48: 0xff52, 0x49: 0xff55, 0x4b: 0xff51,
 			0x4d: 0xff53, 0x4f: 0xff57, 0x50: 0xff54, 0x51: 0xff56,
-			0x52: 0xff63, 0x53: 0xffff, 0x5b: 0xffeb, 0x5c: 0xffec, 0x5d: 0xff67,
+			0x52: 0xff63, 0x53: 0xffff, 0x5b: 0xffeb, 0x5c: 0xffec, 0x5d: keysyms.Menu,
 		}[code]
 	} else {
 		key = scanKeysym(code)
@@ -291,7 +293,7 @@ func scanKeysym(code uint16) uint32 {
 		0x47: 0xffb7, 0x48: 0xffb8, 0x49: 0xffb9, 0x4a: 0xffad,
 		0x4b: 0xffb4, 0x4c: 0xffb5, 0x4d: 0xffb6, 0x4e: 0xffab,
 		0x4f: 0xffb1, 0x50: 0xffb2, 0x51: 0xffb3, 0x52: 0xffb0, 0x53: 0xffae,
-		0x56: '<', 0x57: 0xffc8, 0x58: 0xffc9,
+		0x56: keysyms.ISOExtra, 0x57: 0xffc8, 0x58: 0xffc9,
 	}
 	if int(code) < len(keys) {
 		return keys[code]
