@@ -22,6 +22,7 @@ type browserSession struct {
 	owner, subject, clientIP, csrf string
 	version                        int64
 	verifiedUntil                  time.Time
+	verifiedScope                  verificationScope
 	verification                   [sha256.Size]byte
 	authChecks                     loginWindow
 	guestChecks                    loginWindow

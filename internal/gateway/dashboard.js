@@ -361,8 +361,8 @@
     isVisible: () => !document.hidden && modal?.id === "performance-modal",
   });
 
-  function enableInfo() {
-    list.querySelectorAll("[data-info], [data-performance]").forEach((button) => { button.hidden = false; });
+  function enableRowActions() {
+    list.querySelectorAll("[data-info], [data-performance], [data-remove]").forEach((button) => { button.hidden = false; });
   }
 
   function showModal(id, focusID) {
@@ -378,7 +378,7 @@
   }
 
   function closeModal() {
-    if (!modal || creationActive) return;
+    if (!modal || pending) return;
     const performanceVM = modal.id === "performance-modal" ? modal.dataset.vmId : null;
     if (modal.id === "performance-modal") vmPerformance.close();
     if (modal.id === "create-modal") clearGuestPassword(createForm);
@@ -422,7 +422,6 @@
       const controls = Array.from(document.querySelectorAll("button"));
       if (creating) controls.push(...createForm.querySelectorAll('input:not([type="hidden"]), select'));
       controls.forEach((control) => {
-        if (!creating && control.hasAttribute("data-close-modal")) return;
         disabledButtons.set(control, control.disabled);
         control.disabled = true;
       });
@@ -461,7 +460,7 @@
     }
     list.replaceChildren(...Array.from(next.childNodes, (node) => document.importNode(node, true)));
     updateImages(page);
-    enableInfo();
+    enableRowActions();
     if (modal && modal.id === "info-modal") {
       const row = Array.from(list.querySelectorAll("[data-vm-id]"))
         .find((item) => item.dataset.vmId === modal.dataset.vmId);
@@ -560,7 +559,9 @@
       if (pending) return;
       const row = remove.closest("[data-vm-id]");
       document.getElementById("remove-name").textContent = row.dataset.vmName;
-      document.getElementById("remove-form").action = row.querySelector('[data-vm-action="delete"]').action;
+      const form = document.getElementById("remove-form");
+      form.action = remove.dataset.remove;
+      form.dataset.vmId = row.dataset.vmId;
       document.getElementById("remove-error").hidden = true;
       showModal("remove-modal", "remove-cancel");
     }
@@ -705,7 +706,7 @@
     if (action === "create") clearGuestPassword(form);
     const progress = {
       create: "Preparing DevBox...", start: "Starting DevBox...", stop: "Shutting down DevBox...",
-      delete: "Removing DevBox...", rdp: "Preparing RDP connection...",
+      delete: "Verify your passkey to remove this DevBox.", rdp: "Preparing RDP connection...",
     };
     let creationComplete = false;
     let closeOnSuccess = false;
@@ -720,11 +721,16 @@
       renderCreationProgress("preparing");
       document.querySelector("#create-modal [role=dialog]").focus();
     }
-    if (action === "delete") document.getElementById("remove-error").hidden = true;
     try {
-      const response = await fetch(form.action, {
-        method: "POST", credentials: "same-origin", cache: "no-store", body,
-        headers: action === "create" ? { Accept: "application/x-ndjson" } : {},
+      const target = form.action;
+      const headers = action === "create" ? { Accept: "application/x-ndjson" } : {};
+      if (action === "delete") {
+        document.getElementById("remove-error").hidden = true;
+        headers["X-DevBox-Verification"] = await window.devboxVerify({purpose: "delete-vm", vm: form.dataset.vmId});
+        notice("Removing DevBox...", "secondary", true);
+      }
+      const response = await fetch(target, {
+        method: "POST", credentials: "same-origin", cache: "no-store", body, headers,
       });
       if (sessionExpired(response)) return;
       if (!response.ok) throw new Error(responseError(await response.text()));
@@ -850,7 +856,7 @@
     event.preventDefault();
     event.returnValue = "";
   });
-  enableInfo();
+  enableRowActions();
   void measureLatency();
   window.setInterval(measureLatency, 2000);
   window.setInterval(refreshInventory, 5000);

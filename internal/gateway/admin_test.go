@@ -107,7 +107,7 @@ func TestAdminAuthorizationAndOwnerBoundRDP(t *testing.T) {
 	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "secret-work") {
 		t.Fatalf("admin inventory: %d %s", result.Code, result.Body.String())
 	}
-	for _, action := range []string{"start", "stop", "delete"} {
+	for _, action := range []string{"start", "stop"} {
 		result = webRequest(a, http.MethodPost, "/admin/vms/foreign/"+action, admin, url.Values{"csrf": {adminSession.csrf}})
 		if result.Code != http.StatusSeeOther {
 			t.Fatalf("admin %s: %d", action, result.Code)
@@ -115,6 +115,10 @@ func TestAdminAuthorizationAndOwnerBoundRDP(t *testing.T) {
 		if backend.calls[len(backend.calls)-1] != action+":bob:foreign" {
 			t.Fatalf("incorrect owner: %v", backend.calls)
 		}
+	}
+	result = webRequest(a, http.MethodPost, "/admin/vms/foreign/delete", admin, url.Values{"csrf": {adminSession.csrf}})
+	if result.Code != http.StatusForbidden || len(backend.calls) != 2 {
+		t.Fatalf("admin delete without verification: %d, calls=%v", result.Code, backend.calls)
 	}
 	result = webRequest(a, http.MethodPost, "/admin/vms/foreign/start", admin, url.Values{"csrf": {"wrong"}})
 	if result.Code != http.StatusForbidden {

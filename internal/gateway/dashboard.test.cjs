@@ -650,7 +650,7 @@ test("dashboard markup wires the accessible, progressively enhanced performance 
   for (const name of Object.keys(fixture().nodes)) {
     assert.equal(html.split('id="performance-' + name + '"').length - 1, 1, name + " must have exactly one DOM node");
   }
-  assert.match(script, /querySelectorAll\("\[data-info\], \[data-performance\]"\)/);
+  assert.match(script, /querySelectorAll\("\[data-info\], \[data-performance\], \[data-remove\]"\)/);
   assert.match(script, /main\.inert = true/);
   assert.match(script, /main\.inert = false/);
   assert.match(script, /event\.key === "Escape"[\s\S]*closeModal\(\)/);

@@ -28,6 +28,7 @@ const (
 // until the first response. An invitation is kept only as a digest.
 type webAuthnCeremony struct {
 	action     string
+	scope      verificationScope
 	ip         string
 	session    [sha256.Size]byte
 	subject    string

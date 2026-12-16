@@ -436,6 +436,44 @@ func (s *Server) ownedVM(r *http.Request, owner, id string) (VM, error) {
 	return VM{}, ErrNotFound
 }
 
+// Check eligibility before prompting. The actual delete rechecks access and
+// the manager checks the stopped state under the VM lock.
+func (s *Server) checkDeletionTarget(r *http.Request, sess browserSession, id string) error {
+	var vm VM
+	var err error
+	if backend, ok := s.config.Backend.(AdminBackend); ok && sess.IsAdmin {
+		vm, err = backend.GetAny(r.Context(), id)
+	} else {
+		vm, err = s.ownedVM(r, sess.owner, id)
+	}
+	if err != nil {
+		return err
+	}
+	if vm.ID != id {
+		return ErrNotFound
+	}
+	if vm.State != "stopped" {
+		return ErrConflict
+	}
+
+	return nil
+}
+
+var errDeleteVerification = errors.New("passkey verification required for desktop deletion")
+
+// Both dashboards consume the proof before attempting deletion, even when
+// the VM changed state while the user was verifying their passkey.
+func (s *Server) deleteVM(ctx context.Context, r *http.Request, vm VM) error {
+	if !s.consumeVerification(r, verificationScope{Purpose: deleteVMPurpose, VM: vm.ID}) {
+		return errDeleteVerification
+	}
+	if vm.State != "stopped" {
+		return ErrConflict
+	}
+
+	return s.config.Backend.Delete(ctx, vm.Owner, vm.ID)
+}
+
 // changePower runs only after the dashboard has checked access to the VM.
 // Allow the normal HTTP budget for queueing, cleanup and responding in addition
 // to the manager's readiness or graceful shutdown wait. Alternate backends get
@@ -480,7 +518,7 @@ func (s *Server) vmAction(w http.ResponseWriter, r *http.Request) {
 	case "start", "stop":
 		err = s.changePower(w, r, vm)
 	case "delete":
-		err = s.config.Backend.Delete(ctx, sess.owner, vm.ID)
+		err = s.deleteVM(ctx, r, vm)
 	case "rdp":
 		s.downloadRDP(w, r.WithContext(ctx), key, sess, vm)
 

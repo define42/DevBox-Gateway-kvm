@@ -199,6 +199,13 @@ func TestVMOperationsRequireCSRFAndOwnership(t *testing.T) {
 				t.Fatalf("foreign VM allowed: %d, calls=%v", w.Code, b.calls)
 			}
 			w = webRequest(s, http.MethodPost, "/vms/mine/"+action, raw, url.Values{"csrf": {sess.csrf}})
+			if action == "delete" {
+				if w.Code != http.StatusForbidden || len(b.calls) != 0 {
+					t.Fatalf("delete without verification: %d, calls=%v", w.Code, b.calls)
+				}
+
+				return
+			}
 			want := 303
 			if action == "rdp" {
 				want = 200

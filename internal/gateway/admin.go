@@ -80,7 +80,7 @@ func (s *Server) adminPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminVMAction(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.requireAdmin(w, r)
-	if !ok || !s.adminVerified(w, r) {
+	if !ok {
 		return
 	}
 	backend, ok := s.config.Backend.(AdminBackend)
@@ -95,6 +95,10 @@ func (s *Server) adminVMAction(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+	// Deletion consumes a VM-specific proof in deleteVM.
+	if action != "delete" && !s.adminVerified(w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), ordinaryHTTPTimeout)
 	defer cancel()
 	vm, err := backend.GetAny(ctx, r.PathValue("id"))
@@ -103,7 +107,7 @@ func (s *Server) adminVMAction(w http.ResponseWriter, r *http.Request) {
 		case "start", "stop":
 			err = s.changePower(w, r, vm)
 		case "delete":
-			err = s.config.Backend.Delete(ctx, vm.Owner, vm.ID)
+			err = s.deleteVM(ctx, r, vm)
 		}
 	}
 	if err != nil {
@@ -139,7 +143,7 @@ func (s *Server) deleteImage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminVerified(w http.ResponseWriter, r *http.Request) bool {
-	if s.config.Accounts != nil && !s.consumeVerification(r) {
+	if s.config.Accounts != nil && !s.consumeVerification(r, verificationScope{}) {
 		http.Error(w, "Verify your passkey again before making changes.", http.StatusForbidden)
 
 		return false

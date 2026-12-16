@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/static/theme.css">
     <link rel="stylesheet" href="/static/dashboard.css">
     <link rel="stylesheet" href="/static/devbox-kvm.css">
+    <script defer src="/static/passkeys.js"></script>
     <script defer src="/static/dashboard.js"></script>
   </head>
   <body class="bg-body-tertiary min-vh-100">
@@ -74,14 +75,7 @@
                             <button class="btn btn-sm btn-outline-warning" type="submit" title="Ask the guest to shut down gracefully." {{if ne .State "running"}}disabled{{end}}><i class="bi bi-stop-fill me-1" aria-hidden="true"></i>Stop</button>
                           </form>
                           {{if eq .State "stopped"}}
-                          <details class="gateway-remove-menu">
-                            <summary class="btn btn-sm btn-outline-danger" data-remove><i class="bi bi-trash me-1" aria-hidden="true"></i>Remove</summary>
-                            <form action="/vms/{{.ID}}/delete" method="post" class="mt-2" data-vm-action="delete">
-                              <input type="hidden" name="csrf" value="{{$.CSRF}}">
-                              <p class="small mb-2">Permanently delete this DevBox and all its saved files?</p>
-                              <button class="btn btn-sm btn-danger" type="submit">Delete permanently</button>
-                            </form>
-                          </details>
+                          <button class="btn btn-sm btn-outline-danger" type="button" data-remove="/vms/{{.ID}}/delete" aria-controls="remove-modal" aria-haspopup="dialog" hidden><i class="bi bi-trash me-1" aria-hidden="true"></i>Remove</button>
                           {{else}}
                           <button class="btn btn-sm btn-outline-danger" type="button" disabled title="Stop this DevBox before removing it."><i class="bi bi-trash me-1" aria-hidden="true"></i>Remove</button>
                           {{end}}
@@ -95,7 +89,7 @@
               {{else}}<div class="text-body-secondary">No virtual machines found.</div>{{end}}
             </div>
             <noscript>
-              <p class="small text-body-secondary mt-3">Enable JavaScript to view live DevBox performance. VM start, stop, and RDP downloads remain available without it.</p>
+              <p class="small text-body-secondary mt-3">Enable JavaScript to view live DevBox performance or verify a passkey for deletion. VM start, stop, and RDP downloads remain available without it.</p>
               <section class="mt-4" id="create-fallback" aria-labelledby="create-fallback-title">
                 <h2 class="h5" id="create-fallback-title">Create DevBox</h2>
                 <form action="/vms" method="post" class="row g-3 align-items-end">
@@ -281,12 +275,12 @@
         <div class="terminal-modal__dialog terminal-modal__dialog--form" role="dialog" aria-modal="true" aria-labelledby="remove-title" aria-describedby="remove-description" tabindex="-1">
           <div class="terminal-modal__body">
             <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-3"><h2 class="h5 mb-1" id="remove-title">Remove DevBox</h2><button class="btn btn-outline-secondary btn-sm" type="button" data-close-modal><i class="bi bi-x-lg me-1" aria-hidden="true"></i>Close</button></div>
-            <p id="remove-description">Permanently delete <strong id="remove-name"></strong> and all its saved files? This cannot be undone.</p>
+            <p id="remove-description">Permanently delete <strong id="remove-name"></strong> and all its saved files? This cannot be undone. Verify your passkey to continue.</p>
             <div class="alert alert-danger mb-3" id="remove-error" role="alert" hidden></div>
             <form id="remove-form" method="post" data-vm-action="delete" class="d-flex gap-2">
               <input type="hidden" name="csrf" value="{{.CSRF}}">
               <button class="btn btn-outline-secondary" type="button" data-close-modal id="remove-cancel">Cancel</button>
-              <button class="btn btn-danger" type="submit"><i class="bi bi-trash me-1" aria-hidden="true"></i>Delete permanently</button>
+              <button class="btn btn-danger" type="submit"><i class="bi bi-trash me-1" aria-hidden="true"></i>Verify and delete</button>
             </form>
           </div>
         </div>

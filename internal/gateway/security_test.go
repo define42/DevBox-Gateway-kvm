@@ -69,7 +69,7 @@ func (c securityClient) request(action, token string, form url.Values) *http.Req
 
 func (c securityClient) verify(t *testing.T) string {
 	t.Helper()
-	token, ok := c.s.markVerified(c.request("", "", nil), c.account)
+	token, ok := c.s.markVerified(c.request("", "", nil), c.account, verificationScope{})
 	if !ok {
 		t.Fatal("session verification failed")
 	}

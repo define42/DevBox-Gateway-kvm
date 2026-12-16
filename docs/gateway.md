@@ -767,8 +767,13 @@ dashboards honor longer configured waits, including those over two minutes.
 If the guest needs confirmation or does not shut down in time, use its
 graphical power menu and refresh status.
 
-**Delete** requires a stopped VM and
-permanently removes its disk, firmware variables, seed, and metadata.
+**Delete** permanently removes a stopped VM's disk, firmware variables, seed,
+and metadata. Owners and administrators must confirm the selected desktop
+and verify their passkey again. Cancel the prompt to keep the VM. Verification
+authorizes one deletion attempt for that specific VM in the same browser
+session and expires after at most 60 seconds. If the VM starts before deletion,
+stop it and verify again.
+
 Deletion first moves the VM into a private `.deleting-<id>` directory and syncs
 the parent directory before removing files. Once moved, the desktop leaves the
 inventory even if file cleanup returns an error. Startup retries these pending

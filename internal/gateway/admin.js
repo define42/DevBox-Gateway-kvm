@@ -145,7 +145,7 @@
   function confirmRemoval(form) {
     if (form.dataset.adminAction === "delete-vm") {
       const row = form.closest("[data-vm-id]");
-      return window.confirm(`Permanently delete “${row.dataset.vmName}”, owned by ${row.dataset.vmOwner}, and all its saved files?\n\nThis cannot be undone.`);
+      return window.confirm(`Permanently delete “${row.dataset.vmName}”, owned by ${row.dataset.vmOwner}, and all its saved files?\n\nThis cannot be undone. Verify your passkey to continue.`);
     }
     if (form.dataset.adminAction === "delete-image") {
       const row = form.closest("[data-image-id]");
@@ -200,10 +200,14 @@
     busy(true);
     errorBox.hidden = true;
     imageMessage.hidden = true;
-    notice({ start: "Starting DevBox...", stop: "Requesting graceful shutdown...", "delete-vm": "Removing DevBox...", "delete-image": "Removing base image..." }[action]);
+    notice({ start: "Starting DevBox...", stop: "Requesting graceful shutdown...", "delete-vm": "Verify your passkey to remove this DevBox.", "delete-image": "Removing base image..." }[action]);
     try {
-      const verification = await window.devboxVerify();
-      const response = await fetch(form.action, { method: "POST", credentials: "same-origin", cache: "no-store",
+      const target = form.action;
+      const verification = action === "delete-vm"
+        ? await window.devboxVerify({purpose: "delete-vm", vm: form.closest("[data-vm-id]").dataset.vmId})
+        : await window.devboxVerify();
+      if (action === "delete-vm") notice("Removing DevBox...");
+      const response = await fetch(target, { method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "X-DevBox-Verification": verification }, body });
       if (sessionExpired(response.status, response.url)) return;
       if (!response.ok) throw new Error(responseError(await response.text(), response.status));

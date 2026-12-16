@@ -351,6 +351,8 @@ func (l *channelListener) Addr() net.Addr { return l.addr }
 
 func backendError(err error) (int, string) {
 	switch {
+	case errors.Is(err, errDeleteVerification):
+		return http.StatusForbidden, "Verify your passkey again to delete this desktop."
 	case errors.Is(err, ErrNotFound):
 		return http.StatusNotFound, "That desktop could not be found."
 	case errors.Is(err, ErrCgroupUnavailable):

@@ -9,9 +9,18 @@ import (
 	"time"
 )
 
+const deleteVMPurpose = "delete-vm"
+
+// The zero scope is for existing non-deletion actions. A delete assertion is
+// restricted to the VM selected before issuing the WebAuthn challenge.
+type verificationScope struct {
+	Purpose string `json:"purpose,omitempty"`
+	VM      string `json:"vm,omitempty"`
+}
+
 // Each sensitive change requires a just-completed assertion for this session.
 // Return the nonce to the requesting tab only. The store retains a digest.
-func (s *Server) markVerified(r *http.Request, user Account) (string, bool) {
+func (s *Server) markVerified(r *http.Request, user Account, scope verificationScope) (string, bool) {
 	key, sess, ok := s.requestSession(r)
 	if !ok || !user.Active() || sess.subject != user.ID || user.Version != sess.version {
 		return "", false
@@ -27,12 +36,13 @@ func (s *Server) markVerified(r *http.Request, user Account) (string, bool) {
 		return "", false
 	}
 	live.verification, _ = tokenKey(token)
+	live.verifiedScope = scope
 	live.verifiedUntil = minTime(time.Now().Add(time.Minute), live.expires)
 
 	return token, true
 }
 
-func (s *Server) consumeVerification(r *http.Request) bool {
+func (s *Server) consumeVerification(r *http.Request, scope verificationScope) bool {
 	digest, ok := tokenKey(r.Header.Get("X-Devbox-Verification"))
 	if !ok {
 		return false
@@ -44,11 +54,12 @@ func (s *Server) consumeVerification(r *http.Request) bool {
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
 	live := s.store.sessions[key]
-	if live == nil || !time.Now().Before(live.verifiedUntil) ||
+	if live == nil || live.verifiedScope != scope || !time.Now().Before(live.verifiedUntil) ||
 		subtle.ConstantTimeCompare(live.verification[:], digest[:]) != 1 {
 		return false
 	}
 	live.verifiedUntil = time.Time{}
+	live.verifiedScope = verificationScope{}
 	clear(live.verification[:])
 
 	return true
@@ -149,7 +160,7 @@ func (s *Server) securityAction(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if !s.consumeVerification(r) {
+	if !s.consumeVerification(r, verificationScope{}) {
 		webAuthnError(w, http.StatusForbidden, "Verify your passkey again before making changes.")
 
 		return

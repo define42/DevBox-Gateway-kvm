@@ -32,10 +32,10 @@
     return window.isSecureContext && window.PublicKeyCredential?.parseCreationOptionsFromJSON &&
       window.PublicKeyCredential?.parseRequestOptionsFromJSON && PublicKeyCredential.prototype.toJSON;
   }
-  async function authenticate(action, code, verification) {
+  async function authenticate(action, {code, verification, purpose, vm} = {}) {
     if (!supported()) throw new Error("Open this page over HTTPS in a current browser with passkey support.");
     try {
-      const options = await post("/auth/begin", {action, code}, verification);
+      const options = await post("/auth/begin", {action, code, purpose, vm}, verification);
       const create = action === "enroll" || action === "add";
       const credential = create
         ? await navigator.credentials.create({publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options.publicKey)})
@@ -53,13 +53,13 @@
     }
   }
 
-  async function verify() {
-    const result = await authenticate("verify");
+  async function verify({purpose, vm} = {}) {
+    const result = await authenticate("verify", {purpose, vm});
     if (!result.verification) throw new Error("Verify your passkey again.");
     return result.verification;
   }
 
-  // Administrative forms also need a fresh assertion, consumed by a single change.
+  // The dashboard and admin forms also need fresh, single-use assertions.
   window.devboxVerify = verify;
   if (!notice) return;
   if (!supported()) {
@@ -105,7 +105,7 @@
       event.preventDefault();
       run(async () => {
         // A cancelled key prompt leaves the invitation valid for another try.
-        const result = await authenticate("enroll", enrollment.value.trim());
+        const result = await authenticate("enroll", {code: enrollment.value.trim()});
         clearEnrollment();
         if (result.code) {
           enrollment.value = result.code;
@@ -155,7 +155,7 @@
     const token = addToken;
     addToken = "";
     byID("add-key").textContent = "Add a passkey";
-    await authenticate("add", undefined, token);
+    await authenticate("add", {verification: token});
     window.location.reload();
   }));
 

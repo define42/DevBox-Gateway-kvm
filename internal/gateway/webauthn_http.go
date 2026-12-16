@@ -16,6 +16,7 @@ import (
 type webAuthnRequest struct {
 	Action string `json:"action"`
 	Code   string `json:"code,omitempty"`
+	verificationScope
 }
 
 type webAuthnResult struct {
@@ -105,8 +106,22 @@ func (s *Server) beginWebAuthn(w http.ResponseWriter, r *http.Request, body []by
 
 		return
 	}
+	if request.verificationScope != (verificationScope{}) {
+		if request.Action != "verify" || request.Purpose != deleteVMPurpose || request.VM == "" {
+			webAuthnError(w, http.StatusBadRequest, "Select a desktop to delete.")
+
+			return
+		}
+		if err := s.checkDeletionTarget(r, session, request.VM); err != nil {
+			status, message := backendError(err)
+			webAuthnError(w, status, message)
+
+			return
+		}
+	}
 	ceremony := &webAuthnCeremony{
 		action: request.Action, ip: ip, session: key, subject: session.subject, version: session.version,
+		scope: request.verificationScope,
 	}
 	options, err := s.webAuthnOptions(r, ceremony, request.Code)
 	if err != nil {
@@ -143,7 +158,7 @@ func (s *Server) webAuthnOptions(r *http.Request, c *webAuthnCeremony, code stri
 		digest := sha256.Sum256([]byte(code))
 		c.invitation = digest[:]
 	case "add", "verify":
-		if c.action == "add" && !s.consumeVerification(r) {
+		if c.action == "add" && !s.consumeVerification(r, verificationScope{}) {
 			return nil, ErrAuthentication
 		}
 		account, err = s.config.Accounts.ByID(r.Context(), c.subject)
@@ -225,7 +240,7 @@ func (s *Server) validateWebAuthn(
 	if c.action == "login" {
 		return webAuthnResult{OK: true}, s.completeLogin(w, r, account)
 	}
-	nonce, ok := s.markVerified(r, account)
+	nonce, ok := s.markVerified(r, account, c.scope)
 	if !ok {
 		return webAuthnResult{}, ErrAuthentication
 	}
